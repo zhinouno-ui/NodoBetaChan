@@ -115,6 +115,28 @@ test('pepe 1, 2 y 3 en Agentes y NODO sin la del medio: la 1 y la 3 quedan con l
   assert.notEqual(de('10:01:00').caso, 'enlazada');
 });
 
+// P6, 29/11: en Agentes el jugador figura "peña77" y en NODO "pena77". Comparando sólo en minúsculas el
+// movimiento salía "fuera de NODO" y se anotaba otra vez en Chunior (unas 35 veces en P4, P6 y P7 en 10 días).
+test('el mismo jugador con tilde, ñ o mayúsculas en Agentes es la misma carga de NODO, no "fuera de NODO"', () => {
+  const r = emparejar([
+    mov('29/11/2026 00:37:14', 'peña77', 10000),
+    mov('29/11/2026 02:43:00', 'ángela12', 5000),
+    mov('29/11/2026 00:17:00', 'MuÑeco3', 2000),
+    mov('28/11/2026 21:45:00', 'JoséLuis.5', 4000)
+  ], [
+    fila(1, '29/11/2026 00:37:15', 'pena77', 10000, { chunior_movimiento_id: '10262560' }),
+    fila(2, '29/11/2026 02:43:02', 'angela12', 5000, { chunior_movimiento_id: '10263677' }),
+    fila(3, '29/11/2026 00:17:01', 'muneco3', 2000, { chunior_movimiento_id: '10262365' }),
+    fila(4, '28/11/2026 21:45:01', 'joseluis5', 4000, { chunior_movimiento_id: '10261136' })
+  ]);
+  assert.deepEqual(Array.from(r.pares, p => p.caso + ':' + (p.fila && p.fila.id)).sort(), ['enlazada:1', 'enlazada:2', 'enlazada:3', 'enlazada:4']);
+});
+
+test('dos jugadores distintos no se mezclan por normalizar', () => {
+  const r = emparejar([mov('29/11/2026 10:00:00', 'pepe1', 5000)], [fila(1, '29/11/2026 10:00:01', 'pepe2', 5000)]);
+  assert.equal(r.pares[0].caso, 'sin_nodo');
+});
+
 test('una alerta anulada no cuenta para tomar un retiro como corrección de una duplicada', () => {
   assert.match(fuente, /\.eq\("tipo", "ALERTA"\)\.neq\("estado", "REVERTIDA"\)\s+\.ilike\("notas", "%" \+ MARCA_DUPLICADA/);
 });

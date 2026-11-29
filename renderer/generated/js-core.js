@@ -16747,7 +16747,14 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
   var MARCA_CORRECCION   = "corrección de la duplicada";
   var COPIA_AGENTES_MS   = 3 * 60000;
 
-  function _norm(u){ return String(u || "").trim().toLowerCase(); }
+  // El mismo jugador aunque Agentes lo muestre con tilde, ñ, mayúscula o un punto en el medio: "peña77" en Agentes
+  // es "pena77" en NODO (P6, 29/11). Comparando sólo en minúsculas no se encontraban: el movimiento salía como
+  // "fuera de NODO" y se anotaba OTRA VEZ en Chunior. Entre el 19 y el 29/11 fueron unas 35 anotaciones de más en
+  // P4, P6 y P7. Mismo criterio que
+  // normalizarUsuarioCasino: sin marcas de acento (la ñ queda n) ni separadores.
+  var _RE_MARCAS = new RegExp("[\\u0300-\\u036f]", "g");
+  var _RE_SEPARA = new RegExp("[\\s.,;:¿?¡!\\-_/\\\\]", "g");
+  function _norm(u){ return String(u || "").normalize("NFD").replace(_RE_MARCAS, "").replace(_RE_SEPARA, "").toLowerCase(); }
   function _monto(n){ return Math.round(Math.abs(Number(n) || 0)); }
   function _etiqueta(mov){ return "Agentes " + mov.fecha; }
   function _ms(h){ return Date.parse(h && h.created_at); }
@@ -17737,12 +17744,19 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
       tipo: d.tipo, monto: Math.abs(m.monto),
       billetera_id: bil ? bil.ID_BILLETERA : null, billetera_nombre: bil ? bil.NOMBRE_VISIBLE : (m.cuenta || null),
       operador: m.creadoPor || "", origen: "CHUNIOR", estado: "OK",
-      notas: "Anotado directo en Chunior" + (m.creadoPor ? " por " + m.creadoPor : "") + ", no estaba en NODO · "
+      // Juan, 29/11 (OFI SAN): un gasto de oficina de $400.000 que anotó el encargado salía como alerta roja con
+      // "Por qué falló", y el operador no entendía qué se le estaba mostrando. Los movimientos administrativos
+      // (todo lo que no son fichas de un jugador) los hace el encargado y no son un error: quedan como fila
+      // informativa, sin la marca del cartel del operador. Del 28 al 29/11 fueron 39 de las 45 alertas.
+      notas: (tabla.fichas
+          ? "Anotado directo en Chunior" + (m.creadoPor ? " por " + m.creadoPor : "") + ", no estaba en NODO · "
+          : "Movimiento administrativo anotado en Chunior" + (m.creadoPor ? " por " + m.creadoPor : "") + " · ")
         + tabla.nombre + " N° " + m.id + (m.origen ? " · desde " + m.origen : "") + (m.cuenta ? " · a " + m.cuenta : ""),
       chunior_movimiento_id: m.id, pc_codigo: _pc(), created_at: new Date(m.ms).toISOString()
     };
     var r = await supabaseClient.from("historial_ops").insert(fila).select("id");
     if(r.error) throw r.error;
+    if(!tabla.fichas) return true;   // administrativo: sin alerta de error (ver arriba)
     // La alerta no frena nada: la fila ya quedó. Si no sale, se ve en la consola y en el resumen.
     try{
       var a = await supabaseClient.from("historial_ops").insert(alertaDeError(tabla, d, {

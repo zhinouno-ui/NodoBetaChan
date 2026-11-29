@@ -67,7 +67,14 @@
   var MARCA_CORRECCION   = "corrección de la duplicada";
   var COPIA_AGENTES_MS   = 3 * 60000;
 
-  function _norm(u){ return String(u || "").trim().toLowerCase(); }
+  // El mismo jugador aunque Agentes lo muestre con tilde, ñ, mayúscula o un punto en el medio: "peña77" en Agentes
+  // es "pena77" en NODO (P6, 29/11). Comparando sólo en minúsculas no se encontraban: el movimiento salía como
+  // "fuera de NODO" y se anotaba OTRA VEZ en Chunior. Entre el 19 y el 29/11 fueron unas 35 anotaciones de más en
+  // P4, P6 y P7. Mismo criterio que
+  // normalizarUsuarioCasino: sin marcas de acento (la ñ queda n) ni separadores.
+  var _RE_MARCAS = new RegExp("[\\u0300-\\u036f]", "g");
+  var _RE_SEPARA = new RegExp("[\\s.,;:¿?¡!\\-_/\\\\]", "g");
+  function _norm(u){ return String(u || "").normalize("NFD").replace(_RE_MARCAS, "").replace(_RE_SEPARA, "").toLowerCase(); }
   function _monto(n){ return Math.round(Math.abs(Number(n) || 0)); }
   function _etiqueta(mov){ return "Agentes " + mov.fecha; }
   function _ms(h){ return Date.parse(h && h.created_at); }

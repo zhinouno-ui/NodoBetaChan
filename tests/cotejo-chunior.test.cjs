@@ -110,6 +110,17 @@ test('lo anotado sólo en Chunior sale como alerta de error para el admin, con e
   assert.ok(a.notas.length < 1800);
 });
 
+// OFI SAN, 29/11: un gasto de oficina del encargado salía como alerta roja con "Por qué falló" y el operador no
+// entendía qué le mostraban. Sólo las fichas de un jugador anotadas directo en Chunior son un error de proceso.
+test('lo administrativo (gastos, entre billeteras, recargas) queda como fila informativa, sin alerta ni cartel', () => {
+  const crear = fuente.slice(fuente.indexOf('async function _crear('), fuente.indexOf('// ── Una pasada'));
+  assert.ok(crear.indexOf('if(!tabla.fichas) return true;') > crear.indexOf('.insert(fila)'), 'la fila queda');
+  assert.ok(crear.indexOf('if(!tabla.fichas) return true;') < crear.indexOf('.insert(alertaDeError('), 'y la alerta no sale');
+  assert.match(crear, /: "Movimiento administrativo anotado en Chunior" \+ \(m\.creadoPor \? " por " \+ m\.creadoPor : ""\) \+ " · "\)/);
+  const admin = crear.slice(crear.indexOf('"Movimiento administrativo'), crear.indexOf('"Movimiento administrativo') + 200);
+  assert.doesNotMatch(admin, /no estaba en NODO/, 'sin la marca del cartel del operador');
+});
+
 test('la alerta sale después de crear la fila, y si no sale no frena la pasada', () => {
   const crear = fuente.slice(fuente.indexOf('async function _crear('), fuente.indexOf('// ── Una pasada'));
   assert.ok(crear.indexOf('.insert(fila)') < crear.indexOf('.insert(alertaDeError('));
