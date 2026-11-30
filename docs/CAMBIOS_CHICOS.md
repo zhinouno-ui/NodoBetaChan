@@ -68,3 +68,18 @@ acá, con el dato que lo prueba y cómo se verifica después. Sirve para ver qu�
 - **Regla propuesta:** si hay una sola que contiene "error", se usa sola. Si hay dos (P6) o ninguna (P5, P8, P12), el
   encargado la elige una vez y queda guardada para la oficina. No confunde HERRERA ni GUTIERREZ, porque esos
   nombres no contienen "error". **Pendiente de OK.**
+
+## 30/11 · Sanchez (P4) · "DIFERENCIA de fichas" falsa: NODO 6.915.716, Agentes y Chunior 24.763.487
+
+- **Vio:** el cartel rojo de diferencia de fichas por −17.847.771. La cabecera de AdminOnline y Chunior decían lo mismo
+  (24.763.487).
+- **Pasaba:** desde el 23/11, en AdminOnline NODO calculaba el saldo del agente después de cada carga con "Balance
+  agente" de la ventana de la carga. Ese cálculo quedaba como el dato más nuevo, así que la fila del informe (que
+  lee el cotejo después) nunca lo corregía. El número equivocado quedaba fijo.
+- **Se hizo:** igual que el preload de agentesbet.io (pedido de Juan), el saldo del agente es la última columna de la
+  fila más nueva del informe de carga y descarga: el saldo después del último movimiento. Si no hay una ventana de
+  operación abierta, NODO va al informe, lo lee y vuelve a donde estaba. Se sacó el cálculo con la ventana de carga
+  (`agent-preload-adminonline.js`).
+- **Pendiente:** el cartel y la tarjeta dicen "Drex" aunque la oficina use AdminOnline. Tendría que decir "Agentes".
+- **Verificar:** en una oficina con AdminOnline, el número de NODO tiene que ser el de la última columna de la fila
+  más nueva del informe, y no tiene que haber diferencia cuando la cabecera y Chunior coinciden.

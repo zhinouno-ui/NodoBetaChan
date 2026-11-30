@@ -624,7 +624,6 @@ async function aplicarMonto(tipo, amount, options = {}) {
 
   let m = leerModalMontos();
   const preJugador = m.jugador || { raw: '', value: 0, unchanged: true };
-  const preAgente = m.agente && m.agente.value > 0 ? m.agente.value : null;   // "Balance agente" del modal
 
   if (tipo === 'retiro' && preJugador && preJugador.value > 0 && preJugador.value < monto) {
     await cerrarModalActual();
@@ -678,8 +677,6 @@ async function aplicarMonto(tipo, amount, options = {}) {
 
   const toast = await esperarToastCapturado(capt, 9000);
   const exito = toast ? (toast.tipo === 'ok') : null;
-  // El saldo del agente después de esta operación (la carga y el bono salen del agente; el retiro vuelve).
-  if (exito !== false && preAgente !== null) _anotarSaldo(tipo === 'carga' ? preAgente - monto - bonoAplicado : preAgente + monto, now(), 'ultima-carga');
   if (findActiveModal()) await cerrarModalActual();
 
   // Saldo POST: se relee de la fila y se espera a que cambie respecto del pre (nunca se inventa sin marcarlo).
@@ -953,26 +950,42 @@ function readAgentBalance() {
 function findMenuItem(re) {
   return visibleElements('a, button, [role="menuitem"]').find(el => re.test(normalizeText(el.textContent))) || null;
 }
-// El saldo del agente, como lo dejó el último movimiento (Juan, 23/11: "el cotejo de fichas, como en el preload del
-// anterior agentes, debe extraerse desde la última carga porque puede no dibujarse arriba"). La cabecera de AdminOnline
-// no se actualiza sola: el 23/11 decía 22.219.275 mientras el informe ya iba por 22.076.776, y NODO avisaba diferencias
-// de fichas que no existían. Se guarda el que sea más nuevo de: la columna Balance de la primera fila del informe de
-// movimientos (lo lee el cotejo después de cada carga) y el saldo que dejó la última carga o retiro hecho por NODO.
+// El saldo del agente sale del informe de carga y descarga, como en el preload de agentesbet.io (Juan, 23/11 y 30/11:
+// "debe seguir la idea del preload anterior; en el último apartado dicta el saldo posterior al último movimiento").
+// Es la última columna (Balance) de la fila más nueva: el saldo del agente después del último movimiento.
+//  - La cabecera de AdminOnline no se actualiza sola (23/11: decía 22.219.275 con el informe en 22.076.776).
+//  - "Balance agente" de la ventana de una carga tampoco sirve. Hasta el 30/11 NODO calculaba con eso el saldo que
+//    dejaba cada carga, y como ese cálculo era más nuevo que la fila del informe, el informe nunca lo corregía: en P4
+//    NODO decía 6.915.716 con la cabecera y Chunior en 24.763.487.
 let _saldoUltimo = null;   // { raw, value, ms, fuente }
 function _anotarSaldo(value, ms, fuente) {
   if (!Number.isFinite(value) || value <= 0 || !Number.isFinite(ms)) return;
   if (_saldoUltimo && _saldoUltimo.ms > ms) return;
   _saldoUltimo = { raw: Math.round(value).toLocaleString('es-AR') + ' ARS', value, ms, fuente };
 }
+// La fila más nueva del informe que tiene saldo (por fecha, no por posición).
+function _saldoDelInforme() {
+  const p = _filasInforme().filter(f => /\d/.test(f.balance || ''));
+  if (!p.length) return false;
+  const nueva = p.reduce((a, f) => (f.ms > a.ms ? f : a), p[0]);
+  _anotarSaldo(parseMoney(nueva.balance), nueva.ms, 'informe');
+  return true;
+}
 async function obtenerSaldoAgente(options = {}) {
   if (pageNeedsLogin()) return { ok: false, needsLogin: true };
-  // Con un modal abierto (alguien en medio de una operación) no se mueve nada: se lee el campo del modal.
-  const mm = leerModalMontos();
-  if (mm.modal && mm.agente && mm.agente.value > 0) return { ok: true, balance: mm.agente, fuente: 'modal' };
-  // En el informe de movimientos, la primera fila manda.
-  if (_rutaActual() === TOKENS_REPORT_PATH) {
-    const p = _filasInforme();
-    if (p.length && p[0].balance) _anotarSaldo(parseMoney(p[0].balance), p[0].ms, 'informe');
+  if (_rutaActual() === TOKENS_REPORT_PATH) _saldoDelInforme();
+  // Con una ventana de operación abierta no se mueve de pantalla: alguien está en medio de una carga o un retiro.
+  else if (!findActiveModal()) {
+    const antes = _rutaActual();
+    try {
+      if (await _irARuta(TOKENS_REPORT_PATH)) {
+        await _esperarQue(() => _filasInforme().length > 0, options.timeout || 10000);
+        _saldoDelInforme();
+      }
+    } catch (_e) {}
+    finally {
+      if (_rutaActual() !== antes) { try { if (!(await _irARuta(antes))) await _irARuta('/agents/control'); } catch (_e) {} }
+    }
   }
   if (_saldoUltimo) return { ok: true, balance: { raw: _saldoUltimo.raw, value: _saldoUltimo.value }, fuente: _saldoUltimo.fuente, ms: _saldoUltimo.ms };
   await waitFor(() => readAgentBalance().value > 0, options.timeout || 4000).catch(() => {});
@@ -1268,7 +1281,8 @@ function _filasInforme() {
     const td = Array.from(tr.querySelectorAll('td')).map(c => normalizeText(c.textContent));
     if (td.length < 5) return null;
     const cant = parseMoney(td[3]) * (/^\s*-/.test(td[3]) ? -1 : 1);
-    return { fecha: td[0], ms: _fechaInforme(td[0]), tipo: td[1], estado: td[2], cantidad: cant, alias: td[4], balance: td[5] || '' };
+    // Balance = la ÚLTIMA columna, como lee el preload de agentesbet.io: el saldo del agente después del movimiento.
+    return { fecha: td[0], ms: _fechaInforme(td[0]), tipo: td[1], estado: td[2], cantidad: cant, alias: td[4], balance: td.length > 5 ? td[td.length - 1] : '' };
   }).filter(f => f && Number.isFinite(f.ms));
 }
 async function leerMovimientosCredito(args = {}) {
@@ -1300,7 +1314,7 @@ async function leerMovimientosCredito(args = {}) {
       if (!listo) break;
       await delay(400);
       const pagina = _filasInforme();
-      if (paginas === 0 && !filtrado && pagina.length && pagina[0].balance) _anotarSaldo(parseMoney(pagina[0].balance), pagina[0].ms, 'informe');
+      if (paginas === 0 && !filtrado) _saldoDelInforme();
       const firma = pagina.map(f => f.fecha + f.alias + f.cantidad).join('|');
       if (firma === firmaAnterior) break;            // la página no cambió: no hay más
       firmaAnterior = firma; paginas++;
@@ -1370,7 +1384,7 @@ const api = {
 const METODOS_OPERACION = new Set(['buscarUsuario', 'cargarSaldo', 'retirarSaldo', 'crearUsuario', 'cambiarClave', 'guardarWhatsappOficina']);
 // Lecturas que mueven la ventana de pantalla: suben el contador (así el watchdog no recarga a mitad) pero NO
 // son operaciones: no limpian un freno anterior (el test de preload-whatsapp-oficina lo exige). 19/11.
-const LECTURAS_QUE_NAVEGAN = new Set(['leerWhatsappOficina', 'leerMovimientosCredito']);
+const LECTURAS_QUE_NAVEGAN = new Set(['leerWhatsappOficina', 'leerMovimientosCredito', 'obtenerSaldoAgente']);   // el saldo va al informe y vuelve (30/11)
 
 // ---- ELECTRON-BEGIN
 contextBridge.exposeInMainWorld('drexAutomation', api);

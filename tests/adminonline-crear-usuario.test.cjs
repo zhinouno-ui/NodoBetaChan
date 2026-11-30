@@ -57,10 +57,39 @@ test('el informe de movimientos corta si la fila más nueva figura en el futuro 
 });
 
 // Juan, 23/11: la cabecera de AdminOnline no se actualiza sola (decía 22.219.275 con el informe en 22.076.776) y NODO
-// avisaba diferencias de fichas que no existían. El saldo sale del último movimiento.
-test('el saldo del agente sale del último movimiento (informe o última carga), no de la cabecera', () => {
+// avisaba diferencias de fichas que no existían. 30/11, P4: NODO dijo 6.915.716 con la cabecera y Chunior en
+// 24.763.487. Venía de calcular el saldo con "Balance agente" de la ventana de cada carga, y ese cálculo tapaba al
+// informe. Ahora, como el preload de agentesbet.io: la última columna de la fila más nueva del informe.
+test('el saldo del agente sale de la última columna de la fila más nueva del informe, no de la cabecera ni de la ventana de carga', () => {
   const f = src.slice(src.indexOf('let _saldoUltimo'), src.indexOf('function irABusquedaUsuarios'));
   assert.ok(f.indexOf('if (_saldoUltimo) return') < f.indexOf("fuente: 'header'"), 'la cabecera queda como último recurso');
-  assert.match(src, /if \(paginas === 0 && !filtrado && pagina\.length && pagina\[0\]\.balance\) _anotarSaldo\(/);
-  assert.match(src, /_anotarSaldo\(tipo === 'carga' \? preAgente - monto - bonoAplicado : preAgente \+ monto, now\(\), 'ultima-carga'\)/);
+  assert.match(src, /balance: td\.length > 5 \? td\[td\.length - 1\] : ''/, 'la última columna, como agentesbet.io');
+  assert.match(f, /p\.reduce\(\(a, f\) => \(f\.ms > a\.ms \? f : a\), p\[0\]\)/, 'la fila más nueva por fecha');
+  assert.match(src, /if \(paginas === 0 && !filtrado\) _saldoDelInforme\(\);/, 'el cotejo lo anota al leer la primera página');
+  assert.doesNotMatch(src, /preAgente|'ultima-carga'|fuente: 'modal'/, 'ni la ventana de la carga ni su cálculo');
+  // Sin ventana de operación abierta va al informe y vuelve a donde estaba.
+  assert.match(f, /else if \(!findActiveModal\(\)\) \{/);
+  assert.match(f, /if \(await _irARuta\(TOKENS_REPORT_PATH\)\)/);
+  assert.match(f, /if \(_rutaActual\(\) !== antes\) \{ try \{ if \(!\(await _irARuta\(antes\)\)\) await _irARuta\('\/agents\/control'\); \} catch \(_e\) \{\} \}/);
+  assert.match(src, /LECTURAS_QUE_NAVEGAN = new Set\(\['leerWhatsappOficina', 'leerMovimientosCredito', 'obtenerSaldoAgente'\]\)/);
+});
+
+test('la fila más nueva del informe da el saldo aunque no esté primera, y la de Totales no cuenta', () => {
+  const ini = src.indexOf('function _filasInforme()');
+  const filasFn = src.slice(ini, src.indexOf('async function leerMovimientosCredito'));
+  const saldoFn = src.slice(src.indexOf('let _saldoUltimo'), src.indexOf('async function obtenerSaldoAgente'));
+  const filas = [
+    ['Totales', '185.520 ARS', '', '1.150.505 ARS'],
+    ['30/11/2026 08:00:10', 'Deposito de un jugador', 'DONE', '5.000 ARS', 'pepe', '24.763.487 ARS'],
+    ['30/11/2026 08:03:55', 'Deposito de un jugador', 'DONE', '-2.000 ARS', 'ana', '24.765.487 ARS']
+  ];
+  const doc = { querySelectorAll: () => filas.map(td => ({ querySelectorAll: () => td.map(t => ({ textContent: t })) })) };
+  const ctx = { document: doc, isVisible: () => true, normalizeText: (t) => String(t).trim(),
+    parseMoney: (t) => Number(String(t).replace(/[^\d,-]/g, '').replace(/\./g, '').replace(',', '.')),
+    _fechaInforme: (t) => { const m = String(t).match(/(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2}):(\d{2})/); return m ? Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5], +m[6]) : NaN; },
+    Math, Number, String, Array, Date };
+  require('node:vm').runInNewContext(filasFn + saldoFn + ';this.leer = function(){ _saldoDelInforme(); return _saldoUltimo; };', ctx);
+  const s = ctx.leer();
+  assert.equal(s.value, 24765487, 'la de las 08:03:55, la más nueva');
+  assert.equal(s.fuente, 'informe');
 });
