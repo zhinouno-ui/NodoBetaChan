@@ -1238,6 +1238,17 @@
   // ni de tener el chat abierto. Lo usa el flujo de vinculación para avisar "ya podés ingresar" con
   // la info de acceso + la marca ⟦INGRESAR⟧ (el portal la convierte en un botón "Ingresar").
   // Devuelve {ok:false,error:"sin-ticket"} si el usuario no tiene una consulta/soporte abierta.
+  // Juan, 1/12: "si el número que ingreso para crear y validar es el mismo del chat, se envía la validación".
+  // La conversación abierta con ese teléfono: la que el operador tiene en pantalla, si es ésa; si no, la única
+  // abierta con ese número. Con dos o más no se adivina. Se comparan los últimos 8 números.
+  window.nodoChatDelTelefono=function(telefono){
+    const fin=v=>S(v).replace(/\D/g,"").slice(-8);
+    const t=fin(telefono); if(t.length<8) return null;
+    const actual=window.__nodoChatCurrentTicket;
+    if(actual&&fin(actual.telefono)===t) return actual;
+    const abiertas=ticketsAgrupadosFinal().filter(x=>fin(x.telefono)===t);
+    return abiertas.length===1?abiertas[0]:null;
+  };
   window.nodoEnviarMensajePortal=async function(usuario,texto,preferirTicketAbierto){
     texto=S(texto);
     if(!texto) return {ok:false,error:"faltan-datos"};
@@ -1253,7 +1264,8 @@
       const vigente=NodoChatMessage.chatVigente(window._chatCanalNuevo?.crudas?.(),u,Date.now());
       return propios.find(t=>t._beta&&S(t._chatId)===vigente)||propios.find(t=>!t._beta)||null;
     };
-    const actual=preferirTicketAbierto?window.__nodoChatCurrentTicket:null;
+    // También puede venir la conversación misma (la del teléfono, ver nodoChatDelTelefono).
+    const actual=preferirTicketAbierto?(typeof preferirTicketAbierto==="object"?preferirTicketAbierto:window.__nodoChatCurrentTicket):null;
     let fresh=actual?(elegir(actual.usuario)||(actual._beta?null:actual)):null;
     if(!fresh) fresh=elegir(usuario);
     if(!fresh) return {ok:false,error:"sin-ticket"};
@@ -1282,7 +1294,7 @@
     if(!u||!texto) return {ok:false,error:"faltan-datos"};
     // Si ya tiene conversación en la bandeja, va por el camino de siempre.
     try{
-      const r0=await window.nodoEnviarMensajePortal(u,texto,!!preferirTicketAbierto);
+      const r0=await window.nodoEnviarMensajePortal(u,texto,preferirTicketAbierto||false);
       if(r0&&r0.ok) return {ok:true,existente:true};
       if(r0&&r0.error&&r0.error!=="sin-ticket") return r0;
     }catch(_e){}

@@ -344,7 +344,11 @@ async function ejecutarVincular(usuario, telefono, desdeChat, opts){
           ? "✅ ¡Listo! Ya creamos tu cuenta.\n\n👤 Usuario: "+usuario+"\n🔑 Nueva clave: "+_claveNueva+"\n\nCon ese usuario y esa clave entrás al casino. Tocá Ingresar acá abajo y elegí una clave tuya 👇\n⟦INGRESAR:"+usuario+"|"+telefono+"|nueva⟧"
           : "✅ ¡Listo! Ya validamos tu cuenta.\n\nPara entrar al portal usá:\n👤 Usuario: "+usuario+"\n📱 Teléfono: "+telefono+"\n\nTocá el botón *Ingresar* acá abajo 👇\n⟦INGRESAR:"+usuario+"|"+telefono+"⟧";
         // Con el chat cerrado también tiene que llegarle: está esperando el botón Ingresar.
-        (window.nodoIniciarChat||window.nodoEnviarMensajePortal)(usuario,msg,desdeChat).then(rr=>{
+        // Si no se abrió desde el chat pero el teléfono es el de una conversación abierta, va a esa
+        // conversación (Juan, 1/12: "2+2 es 4"). Antes iba por el usuario nuevo, que no tiene conversación.
+        let _destino=desdeChat;
+        if(!_destino){ try{ _destino=(window.nodoChatDelTelefono&&window.nodoChatDelTelefono(telefono))||false; }catch(_e){} }
+        (window.nodoIniciarChat||window.nodoEnviarMensajePortal)(usuario,msg,_destino).then(rr=>{
           if(rr&&rr.ok) return;
           const _e=(rr&&rr.error)||"?";
           console.warn("aviso 'Ingresar' no ruteado ("+_e+") — el portal lo detecta igual por auto-chequeo");
