@@ -123,13 +123,56 @@ test('lo administrativo (gastos, entre billeteras, recargas) queda como fila inf
 
 // P4, 1/12 00:37: la pasada pidió "Gastos de oficina" y leyó la lista de fichas. Tomó 80 cargas de la noche como gastos:
 // 80 filas GASTO ($1.090.475) con el mismo N° de Chunior que cargas que NODO ya tenía, y 80 alertas.
-test('sólo se lee la lista si la página abierta es la de esa tabla', () => {
-  assert.match(fuente, /ruta: location\.pathname/);
-  assert.match(fuente, /function _esLaTabla\(r, ruta\)\{ return !!\(r && r\.lista && String\(r\.ruta \|\| ""\)\.indexOf\("\/transacciones\/" \+ ruta \+ "\/"\) >= 0\); \}/);
-  assert.match(fuente, /if\(_esLaTabla\(r, ruta\)\) return r;/);
-  assert.match(fuente, /var p = await _abrirYLeer\(url, tabla\.ruta\);/);
-  const abrir = fuente.slice(fuente.indexOf('async function _abrirYLeer'), fuente.indexOf('async function leerTabla'));
-  assert.doesNotMatch(abrir, /return r && r\.lista \? r : null;/, 'una lista de otra tabla no vale');
+// Juan, 1/12: "estar en ese lugar y esperar a que se dibuje todo, tal cual el preload de Agentes".
+function ventanaChunior(paginas){
+  // paginas: lo que muestra la ventana en cada lectura sucesiva (la última se repite).
+  let i = 0;
+  return { navigate: async () => {}, exec: async () => paginas[Math.min(i++, paginas.length - 1)] };
+}
+function abrirYLeer(){
+  const ini = fuente.indexOf('function _esLaTabla');
+  const fin = fuente.indexOf('// Las filas de una tabla desde');
+  const ctx = { window: {}, setTimeout: (fn) => fn(), Date, Promise, String, _leerPaginaEnChunior: () => null };
+  require('node:vm').runInNewContext(fuente.slice(ini, fin) + ';this.abrir = _abrirYLeer;', ctx);
+  return ctx;
+}
+const pag = (ruta, ids, extra = {}) => ({ lista: true, ruta: '/transacciones/' + ruta + '/', cargada: true, pagina: '1', links: [],
+  modelos: ['model-' + ruta], filas: ids.map(id => ({ id, cells: [] })), ...extra });
+
+test('la pasada no lee una lista de otra tabla: pidió gastos y la ventana mostraba fichas', async () => {
+  const ctx = abrirYLeer();
+  ctx.window.chunior = ventanaChunior([pag('movimientoficha', ['10275713', '10275730'])]);
+  ctx.Date = { now: (() => { let t = 0; return () => (t += 1000); })() };
+  assert.equal(await ctx.abrir('x', 'gastoslocal'), null, 'no se lee: queda para la próxima pasada');
+});
+
+test('espera a que la lista quede quieta antes de leerla', async () => {
+  const ctx = abrirYLeer();
+  ctx.window.chunior = ventanaChunior([
+    pag('gastoslocal', ['1'], { cargada: false }),        // todavía cargando
+    pag('gastoslocal', ['1', '2']),                         // dibujándose
+    pag('gastoslocal', ['1', '2', '3']),
+    pag('gastoslocal', ['1', '2', '3'])                     // quieta
+  ]);
+  const r = await ctx.abrir('x', 'gastoslocal');
+  assert.deepEqual(r.filas.map(f => f.id), ['1', '2', '3']);
+});
+
+test('la página 2 tiene que ser la 2, y el modelo de la página tiene que ser el de la tabla', async () => {
+  let ctx = abrirYLeer();
+  ctx.window.chunior = ventanaChunior([pag('gastoslocal', ['1'], { pagina: '1' })]);
+  ctx.Date = { now: (() => { let t = 0; return () => (t += 1000); })() };
+  assert.equal(await ctx.abrir('x', 'gastoslocal', '2'), null, 'quedó la 1');
+  ctx = abrirYLeer();
+  ctx.window.chunior = ventanaChunior([pag('gastoslocal', ['1'], { modelos: ['model-movimientoficha'] })]);
+  ctx.Date = { now: (() => { let t = 0; return () => (t += 1000); })() };
+  assert.equal(await ctx.abrir('x', 'gastoslocal'), null, 'la dirección dice gastos pero la página es de fichas');
+});
+
+test('la lectura de la página trae dirección, si terminó de cargar y el modelo que marca Django', () => {
+  assert.match(fuente, /ruta: location\.pathname, cargada: document\.readyState === "complete",/);
+  assert.match(fuente, /var p = await _abrirYLeer\(url, tabla\.ruta, esperada\);/);
+  assert.match(fuente, /esperada = sig\.t;/);
 });
 
 test('un N° de Chunior que NODO ya tiene en otro tipo no se vuelve a crear', () => {

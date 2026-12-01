@@ -93,8 +93,9 @@ acá, con el dato que lo prueba y cómo se verifica después. Sirve para ver qu�
   (la ventana de Chunior estaba en otra cosa), y como busca el N° sólo dentro del tipo de la tabla, no lo reconoció.
   Creó 80 filas GASTO falsas y 80 alertas. El cotejo con Agentes no perdió nada: esa noche enganchó 398 de 398.
 - **Se hizo** (`cotejo-chunior.js`):
-  - la lista sólo vale si la página abierta es la de esa tabla; si no, se vuelve a abrir y, si sigue mal, no se
-    lee (queda para la próxima pasada);
+  - como pidió Juan el 18/11 y el preload de Agentes: la lista sólo vale si la página abierta es la de esa tabla
+    (dirección y modelo que marca Django), es la página pedida, terminó de cargar y quedó quieta (dos lecturas
+    seguidas iguales). Si no, se vuelve a abrir y, si sigue mal, no se lee (queda para la próxima pasada);
   - un N° de Chunior que NODO ya tiene en otro tipo no se vuelve a crear.
 - **Pendiente:** borrar las 80 filas GASTO falsas y sus 80 alertas de P4 (con copia), con el OK de Juan.
 - **El margen del cotejo con Agentes** (lo que preguntó Juan): cada vuelta lee hasta 4 páginas de 20 movimientos, o sea

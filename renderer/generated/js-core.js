@@ -17652,21 +17652,34 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
     var actual = document.querySelector(".paginator .this-page");
     var links = Array.prototype.slice.call(document.querySelectorAll(".paginator a")).map(function(x){ return { t: (x.textContent || "").trim(), h: x.getAttribute("href") }; });
     return { filas: filas, pagina: actual ? (actual.textContent || "").trim() : "1", links: links, lista: !!document.getElementById("result_list") || !!document.querySelector("#changelist"),
-      ruta: location.pathname };
+      ruta: location.pathname, cargada: document.readyState === "complete",
+      // Django marca el modelo de la lista en el body ("model-gastoslocal change-list"): es la tabla que se está mostrando.
+      modelos: ((document.body && document.body.className) || "").split(/\s+/).filter(function(c){ return c.indexOf("model-") === 0; }) };
   }
   // Sólo vale si la página que se lee ES la de esa tabla. P4, 1/12 00:37: la pasada pidió "Gastos de oficina" y leyó
   // la lista de fichas (la ventana de Chunior estaba en otra cosa). Tomó 80 cargas de la noche como gastos de oficina:
   // creó 80 filas GASTO ($1.090.475) y 80 alertas. Si la página no es la pedida, se vuelve a abrir; si no, no se lee.
-  function _esLaTabla(r, ruta){ return !!(r && r.lista && String(r.ruta || "").indexOf("/transacciones/" + ruta + "/") >= 0); }
-  async function _abrirYLeer(url, ruta){
-    var r = null;
+  // Juan, 1/12: "por una razón te pedí que se cotejara estar en ese lugar y esperar a que se dibuje todo, tal cual el
+  // preload de Agentes". Una lectura vale sólo si:
+  //  - la dirección es la de esa tabla y, si Django marca el modelo en la página, es el de esa tabla;
+  //  - es la página pedida (la 2 es la 2, no la 1 que quedó de antes);
+  //  - la página terminó de cargar y la lista quedó quieta: dos lecturas seguidas iguales.
+  function _esLaTabla(r, ruta){
+    if(!(r && r.lista && String(r.ruta || "").indexOf("/transacciones/" + ruta + "/") >= 0)) return false;
+    var m = r.modelos || [];
+    return !m.length || m.indexOf("model-" + ruta) >= 0;
+  }
+  function _firmaLista(r){ return r ? r.pagina + "|" + r.filas.map(function(x){ return x.id || ""; }).join(",") : ""; }
+  async function _abrirYLeer(url, ruta, paginaEsperada){
     for(var intento = 0; intento < 2; intento++){
       await window.chunior.navigate(url);
-      var t0 = Date.now();
-      while(Date.now() - t0 < 9000){
-        r = await window.chunior.exec("(" + _leerPaginaEnChunior.toString() + ")()").catch(function(){ return null; });
-        if(_esLaTabla(r, ruta)) return r;
-        await new Promise(function(ok){ setTimeout(ok, 300); });
+      var t0 = Date.now(), previa = null;
+      while(Date.now() - t0 < 12000){
+        var r = await window.chunior.exec("(" + _leerPaginaEnChunior.toString() + ")()").catch(function(){ return null; });
+        var enSuLugar = _esLaTabla(r, ruta) && r.cargada && (!paginaEsperada || r.pagina === paginaEsperada);
+        if(enSuLugar && previa && _firmaLista(previa) === _firmaLista(r)) return r;
+        previa = enSuLugar ? r : null;
+        await new Promise(function(ok){ setTimeout(ok, 400); });
       }
     }
     return null;
@@ -17677,9 +17690,9 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
   async function leerTabla(tabla, desdeMs, opts){
     opts = opts || {};
     var base = CHUNIOR_BASE + "/transacciones/" + tabla.ruta + "/";
-    var url = base, todas = [], paginas = 0, completo = false;
+    var url = base, todas = [], paginas = 0, completo = false, esperada = null;
     while(url && paginas < MAX_PAGINAS){
-      var p = await _abrirYLeer(url, tabla.ruta);
+      var p = await _abrirYLeer(url, tabla.ruta, esperada);
       if(!p) return { ok: false, motivo: "la lista de " + tabla.nombre + " no cargó" };
       paginas++;
       var movs = p.filas.map(interpretarFila);
@@ -17690,6 +17703,7 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
       var sig = p.links.filter(function(l){ return l.t === String((parseInt(p.pagina, 10) || 1) + 1); })[0];
       if(!sig){ completo = true; break; }
       url = base + sig.h;
+      esperada = sig.t;
     }
     return { ok: true, movs: todas, completo: completo, paginas: paginas };
   }
