@@ -980,6 +980,20 @@ function renderClaveNuevaHtml(clave){
     +'<div class="transfer-field"><div class="tf-main"><div class="transfer-label">Clave para entrar a jugar</div><div class="transfer-value">'+esc(clave)+'</div></div>'
     +'<button class="copy-btn" data-lbl="Copiar" data-valor="'+esc(clave)+'" onclick="copyText(this.dataset.valor,this)">Copiar</button></div></div>';
 }
+// El alta que manda el cajero ("¡Listo! Tu usuario ya está creado", con "Usuario:" y "Clave:"): usuario y clave en
+// una tarjeta, cada uno con su botón Copiar (Juan, 1/12: "te había pedido facilidad en copiar claves").
+function datosAltaDelMensaje(t){
+  const s=String(t||"");
+  const u=s.match(/(?:^|<br>|\n)\s*Usuario:\s*\*?([A-Za-z0-9._ñÑáéíóúÁÉÍÓÚ-]{3,40}?)\*?\.?\s*(?=<br>|\n|$)/i);
+  const c=s.match(/(?:^|<br>|\n)\s*Clave:\s*\*?([A-Za-z0-9]{4,40})\*?\s*(?=<br>|\n|$)/i);
+  return (u&&c)?{usuario:u[1],clave:c[1]}:null;
+}
+function renderDatosAltaHtml(d){
+  const fila=(lbl,v)=>'<div class="transfer-field"><div class="tf-main"><div class="transfer-label">'+lbl+'</div><div class="transfer-value">'+esc(v)+'</div></div>'
+    +'<button class="copy-btn" data-lbl="Copiar" data-valor="'+esc(v)+'" onclick="copyText(this.dataset.valor,this)">Copiar</button></div>';
+  return '<div class="transfer-card"><div class="transfer-head"><div class="transfer-title">🔐 Tus datos para entrar</div></div>'
+    +fila("Usuario",d.usuario)+fila("Clave",d.clave)+'</div>';
+}
 function addMsg(text,who="bot",imgUrl=null,meta=null){
   const wrap=document.createElement("div");
   who=["user","operator","bot","guide","system"].includes(who)?who:"system";
@@ -990,7 +1004,13 @@ function addMsg(text,who="bot",imgUrl=null,meta=null){
   let cuerpo=help.text;
   if(who!=="user"&&who!=="guide"){
     const clave=claveDelMensaje(text);
-    if(clave){
+    const alta=clave?null:datosAltaDelMensaje(text);
+    if(alta){
+      const ls=String(text).split(/<br>|\n/),iu=ls.findIndex(l=>/^\s*Usuario:/i.test(l)),ic=ls.findIndex(l=>/^\s*Clave:/i.test(l));
+      const a=Math.min(iu,ic),b=Math.max(iu,ic);
+      cuerpo=ls.slice(0,a).join("<br>").replace(/(<br>)+$/,"")+renderDatosAltaHtml(alta)+ls.slice(b+1).join("<br>").replace(/^(<br>)+/,"");
+    }
+    else if(clave){
       const ls=String(text).split("<br>"),i=ls.findIndex(l=>/Nueva clave:/i.test(l));
       cuerpo=ls.slice(0,i).join("<br>").replace(/(<br>)+$/,"")+renderClaveNuevaHtml(clave)+ls.slice(i+1).join("<br>").replace(/^(<br>)+/,"");
     }

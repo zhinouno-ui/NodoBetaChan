@@ -1012,7 +1012,7 @@ function globoReal(){
   const nodos=[];const ctx={$:()=>({appendChild(n){nodos.push(n);}}),document:{createElement:()=>({classList:{add(){}},className:'',innerHTML:''})},scrollChat(){},now:()=>'',_fechaCorta:()=>'',
     esc:s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#039;'),String,JSON,RegExp};
   vm.createContext(ctx);
-  for(const name of ['chatAgregar','chatHelpMessage','parseTransferCard','renderTransferCardHtml','claveDelMensaje','sinAsteriscos','renderClaveNuevaHtml','addMsg'])vm.runInContext(source(name),ctx);
+  for(const name of ['chatAgregar','chatHelpMessage','parseTransferCard','renderTransferCardHtml','claveDelMensaje','sinAsteriscos','renderClaveNuevaHtml','datosAltaDelMensaje','renderDatosAltaHtml','addMsg'])vm.runInContext(source(name),ctx);
   return ctx;
 }
 test('un motivo o un destino con «Alias:» en el asistente sigue siendo texto, no datos para transferir',()=>{

@@ -116,3 +116,19 @@ test('Portal: la cuenta nueva entra por "Elegí tu clave", que no se puede manda
   assert.match(funcion('renderThreadMsg'), /mostrarBotonIngresar\(ing,ingTel,!!notificar,ingNueva\)/);
   assert.equal((PORTAL.match(/mostrarBotonIngresar\(ing\[0\],ing\[1\],!old&&!!notificar,ing\[2\]==="nueva"\)/g) || []).length, 2);
 });
+
+// Juan, 1/12: el alta llegaba al Portal como texto ("Usuario: pepeprueba / Clave: b2mq3dfl") y no se podía copiar.
+test('el mensaje del alta sale como tarjeta con usuario y clave, cada uno con Copiar', () => {
+  const c = { esc: (t) => String(t).replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]) };
+  vm.createContext(c);
+  for (const n of ['datosAltaDelMensaje', 'renderDatosAltaHtml']) vm.runInContext(funcion(n), c);
+  const alta = '¡Listo! Tu usuario ya está creado ✅<br><br>Usuario: pepeprueba<br>Clave: b2mq3dfl<br><br>🔹 Para CARGAR o RETIRAR fichas: entrá al portal';
+  assert.deepEqual({ ...c.datosAltaDelMensaje(alta) }, { usuario: 'pepeprueba', clave: 'b2mq3dfl' });
+  assert.equal(c.datosAltaDelMensaje('Tu usuario es pepeprueba, escribinos si no podés entrar'), null, 'sin las dos líneas no hay tarjeta');
+  const html = c.renderDatosAltaHtml({ usuario: 'pepeprueba', clave: 'b2mq3dfl' });
+  assert.match(html, /Tus datos para entrar/);
+  assert.match(html, /data-valor="pepeprueba"[^>]*onclick="copyText\(/);
+  assert.match(html, /data-valor="b2mq3dfl"[^>]*onclick="copyText\(/);
+  // Va antes que la tarjeta de transferencia y sólo si no es una "Nueva clave".
+  assert.match(PORTAL, /const alta=clave\?null:datosAltaDelMensaje\(text\);/);
+});
