@@ -17651,17 +17651,25 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
     }
     var actual = document.querySelector(".paginator .this-page");
     var links = Array.prototype.slice.call(document.querySelectorAll(".paginator a")).map(function(x){ return { t: (x.textContent || "").trim(), h: x.getAttribute("href") }; });
-    return { filas: filas, pagina: actual ? (actual.textContent || "").trim() : "1", links: links, lista: !!document.getElementById("result_list") || !!document.querySelector("#changelist") };
+    return { filas: filas, pagina: actual ? (actual.textContent || "").trim() : "1", links: links, lista: !!document.getElementById("result_list") || !!document.querySelector("#changelist"),
+      ruta: location.pathname };
   }
-  async function _abrirYLeer(url){
-    await window.chunior.navigate(url);
-    var t0 = Date.now(), r = null;
-    while(Date.now() - t0 < 9000){
-      r = await window.chunior.exec("(" + _leerPaginaEnChunior.toString() + ")()").catch(function(){ return null; });
-      if(r && r.lista) return r;
-      await new Promise(function(ok){ setTimeout(ok, 300); });
+  // Sólo vale si la página que se lee ES la de esa tabla. P4, 1/12 00:37: la pasada pidió "Gastos de oficina" y leyó
+  // la lista de fichas (la ventana de Chunior estaba en otra cosa). Tomó 80 cargas de la noche como gastos de oficina:
+  // creó 80 filas GASTO ($1.090.475) y 80 alertas. Si la página no es la pedida, se vuelve a abrir; si no, no se lee.
+  function _esLaTabla(r, ruta){ return !!(r && r.lista && String(r.ruta || "").indexOf("/transacciones/" + ruta + "/") >= 0); }
+  async function _abrirYLeer(url, ruta){
+    var r = null;
+    for(var intento = 0; intento < 2; intento++){
+      await window.chunior.navigate(url);
+      var t0 = Date.now();
+      while(Date.now() - t0 < 9000){
+        r = await window.chunior.exec("(" + _leerPaginaEnChunior.toString() + ")()").catch(function(){ return null; });
+        if(_esLaTabla(r, ruta)) return r;
+        await new Promise(function(ok){ setTimeout(ok, 300); });
+      }
     }
-    return r && r.lista ? r : null;
+    return null;
   }
   // Las filas de una tabla desde `desdeMs`, página por página (la lista viene de la más nueva a la más vieja).
   // Juan, 23/11: "la idea es que no tenga que leer tanto como 7 listas". Con yaConocidos, en cuanto una página tiene
@@ -17671,7 +17679,7 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
     var base = CHUNIOR_BASE + "/transacciones/" + tabla.ruta + "/";
     var url = base, todas = [], paginas = 0, completo = false;
     while(url && paginas < MAX_PAGINAS){
-      var p = await _abrirYLeer(url);
+      var p = await _abrirYLeer(url, tabla.ruta);
       if(!p) return { ok: false, motivo: "la lista de " + tabla.nombre + " no cargó" };
       paginas++;
       var movs = p.filas.map(interpretarFila);
@@ -17696,6 +17704,18 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
       (r.data || []).forEach(function(h){ porId[String(h.chunior_movimiento_id)] = h; });
     }
     return porId;
+  }
+  // Los N° de Chunior que NODO ya tiene en una fila de OTRO tipo: es el mismo movimiento leído desde otra lista (o una
+  // lista leída por error). No se crea otra fila por eso.
+  async function _yaEnOtroTipo(tabla, ids){
+    var hay = {};
+    for(var i = 0; i < ids.length; i += 100){
+      var r = await supabaseClient.from("historial_ops").select("chunior_movimiento_id,tipo")
+        .in("chunior_movimiento_id", ids.slice(i, i + 100)).not("tipo", "in", "(" + tabla.grupo.concat(["ALERTA"]).join(",") + ")");
+      if(r.error) throw r.error;
+      (r.data || []).forEach(function(h){ hay[String(h.chunior_movimiento_id)] = h.tipo; });
+    }
+    return hay;
   }
   async function _sueltas(tabla, desdeMs){
     var r = await supabaseClient.from("historial_ops").select("id,created_at,usuario,monto,tipo,chunior_movimiento_id")
@@ -17808,6 +17828,9 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
         var porId = await _filasPorId(tabla, ids);
         var sueltas = await _sueltas(tabla, desde);
         var dec = decidir(tabla, lectura.movs, porId, sueltas);
+        var aCrear = dec.filter(function(x){ return x.accion === "crear" && x.mov && x.mov.id; }).map(function(x){ return String(x.mov.id); });
+        var otroTipo = aCrear.length ? await _yaEnOtroTipo(tabla, aCrear) : {};
+        dec.forEach(function(x){ if(x.accion === "crear" && x.mov && otroTipo[String(x.mov.id)]){ x.accion = "duda"; resumen.deOtraLista = (resumen.deOtraLista || 0) + 1; } });
         var t = { leidas: lectura.movs.length, enNodo: 0, enlazadas: 0, creadas: 0, dudas: 0 };
         for(var j = 0; j < dec.length; j++){
           var d = dec[j];

@@ -83,3 +83,22 @@ acá, con el dato que lo prueba y cómo se verifica después. Sirve para ver qu�
 - **Pendiente:** el cartel y la tarjeta dicen "Drex" aunque la oficina use AdminOnline. Tendría que decir "Agentes".
 - **Verificar:** en una oficina con AdminOnline, el número de NODO tiene que ser el de la última columna de la fila
   más nueva del informe, y no tiene que haber diferencia cuando la cabecera y Chunior coinciden.
+
+## 1/12 · Sanchez (P4) · 80 alertas "Gastos de oficina" de tomassan en un minuto
+
+- **Vio:** 80 alertas rojas a las 00:37, "tomassan lo anotó directo en Chunior", de gastos de oficina entre las
+  23:25 y las 00:35, por $1.090.475 en total.
+- **Pasaba:** no eran gastos. Los 80 N° de Chunior son los de 80 cargas y retiros que NODO ya tenía (71 con el mismo
+  monto y a menos de 90 s). La pasada por Chunior pidió la lista de "Gastos de oficina" pero leyó la de fichas
+  (la ventana de Chunior estaba en otra cosa), y como busca el N° sólo dentro del tipo de la tabla, no lo reconoció.
+  Creó 80 filas GASTO falsas y 80 alertas. El cotejo con Agentes no perdió nada: esa noche enganchó 398 de 398.
+- **Se hizo** (`cotejo-chunior.js`):
+  - la lista sólo vale si la página abierta es la de esa tabla; si no, se vuelve a abrir y, si sigue mal, no se
+    lee (queda para la próxima pasada);
+  - un N° de Chunior que NODO ya tiene en otro tipo no se vuelve a crear.
+- **Pendiente:** borrar las 80 filas GASTO falsas y sus 80 alertas de P4 (con copia), con el OK de Juan.
+- **El margen del cotejo con Agentes** (lo que preguntó Juan): cada vuelta lee hasta 4 páginas de 20 movimientos, o sea
+  80. En la hora más cargada de P4 de los últimos 3 días hubo 74 cargas y retiros: el margen es de alrededor de **una
+  hora** sin cotejo en hora pico. Pasado eso, lo que queda en el medio se busca por jugador, de a 3 por vuelta.
+- **Verificar:** filas `origen = 'CHUNIOR'` que no sean carga, retiro ni alerta, con el mismo N° de Chunior que una
+  carga o un retiro. Tiene que dar 0.

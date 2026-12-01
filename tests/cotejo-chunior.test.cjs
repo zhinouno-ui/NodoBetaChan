@@ -121,6 +121,24 @@ test('lo administrativo (gastos, entre billeteras, recargas) queda como fila inf
   assert.doesNotMatch(admin, /no estaba en NODO/, 'sin la marca del cartel del operador');
 });
 
+// P4, 1/12 00:37: la pasada pidió "Gastos de oficina" y leyó la lista de fichas. Tomó 80 cargas de la noche como gastos:
+// 80 filas GASTO ($1.090.475) con el mismo N° de Chunior que cargas que NODO ya tenía, y 80 alertas.
+test('sólo se lee la lista si la página abierta es la de esa tabla', () => {
+  assert.match(fuente, /ruta: location\.pathname/);
+  assert.match(fuente, /function _esLaTabla\(r, ruta\)\{ return !!\(r && r\.lista && String\(r\.ruta \|\| ""\)\.indexOf\("\/transacciones\/" \+ ruta \+ "\/"\) >= 0\); \}/);
+  assert.match(fuente, /if\(_esLaTabla\(r, ruta\)\) return r;/);
+  assert.match(fuente, /var p = await _abrirYLeer\(url, tabla\.ruta\);/);
+  const abrir = fuente.slice(fuente.indexOf('async function _abrirYLeer'), fuente.indexOf('async function leerTabla'));
+  assert.doesNotMatch(abrir, /return r && r\.lista \? r : null;/, 'una lista de otra tabla no vale');
+});
+
+test('un N° de Chunior que NODO ya tiene en otro tipo no se vuelve a crear', () => {
+  assert.match(fuente, /\.not\("tipo", "in", "\(" \+ tabla\.grupo\.concat\(\["ALERTA"\]\)\.join\(","\) \+ "\)"\)/);
+  assert.match(fuente, /if\(x\.accion === "crear" && x\.mov && otroTipo\[String\(x\.mov\.id\)\]\)\{ x\.accion = "duda";/);
+  const pasada = fuente.slice(fuente.indexOf('async function pasada'));
+  assert.ok(pasada.indexOf('_yaEnOtroTipo(tabla, aCrear)') < pasada.indexOf('await _crear(tabla, d)'), 'se mira antes de crear');
+});
+
 test('la alerta sale después de crear la fila, y si no sale no frena la pasada', () => {
   const crear = fuente.slice(fuente.indexOf('async function _crear('), fuente.indexOf('// ── Una pasada'));
   assert.ok(crear.indexOf('.insert(fila)') < crear.indexOf('.insert(alertaDeError('));
