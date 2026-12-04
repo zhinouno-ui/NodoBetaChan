@@ -227,6 +227,9 @@ async function _chuniorConfirmarPuesto(value, text){
       toast("⚠️ No se pudo configurar la conexión de esta oficina. Chunior puede no cargar.","red");
     }
 
+    // Celulares de la oficina: el botón del menú aparece sólo si la oficina está prendida. No se espera.
+    try{ if(typeof nodoCelularesRevisar==="function") nodoCelularesRevisar(pcCodigoNuevo); }catch(_e){}
+
     // En el primer ingreso, historial, titulares bloqueados y billeteras de Chunior los trae el
     // arranque por etapas, de a uno y después de dibujar el Inicio (login-y-realtime.js). Antes
     // salían acá juntos —el historial dos veces— con las solicitudes todavía en camino.

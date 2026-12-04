@@ -85,7 +85,8 @@
     "core/cotejo-cargas.js",
     "core/cotejo-chunior.js",
     "core/chunior-recuperacion-y-transferencias.js",
-    "core/macros-y-cola-verificacion.js"
+    "core/macros-y-cola-verificacion.js",
+    "core/celulares.js"
    ]
   },
   {

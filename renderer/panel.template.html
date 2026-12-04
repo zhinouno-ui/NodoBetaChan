@@ -69,6 +69,8 @@
         <button id="navBilleteras" aria-label="Billeteras" class="nav-btn" onclick="mostrarVista('billeteras')">💳 Billeteras</button>
         <button id="navChat" aria-label="Chat" class="nav-btn" onclick="mostrarVista('chat')">💬 Chat <span id="badgeChat" class="badge-alert badge-chat hidden">0</span></button>
         <button id="navJugadores" aria-label="Jugadores" class="nav-btn" onclick="mostrarVista('jugadores')">🏅 Jugadores</button>
+        <!-- Celulares de la PC del encargado: ventana aparte. Sólo aparece si la oficina está prendida (renderer/core/celulares.js). -->
+        <button id="navCelulares" aria-label="Celulares" class="nav-btn hidden" onclick="nodoAbrirCelulares(this)" title="Ver los celulares de la oficina en una ventana aparte">📱 Celulares</button>
       </div>
 
       <div class="sidebar-bottom">

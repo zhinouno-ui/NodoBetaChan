@@ -43,6 +43,9 @@ contextBridge.exposeInMainWorld('ctrlElectron', {
   verifyUser: (usuario) => ipcRenderer.invoke('drex:verify-user', { usuario }),
   // Aplica el proxy de la oficina (la config/clave se resuelve en main, no acá).
   proxyApply: (pcCodigo) => ipcRenderer.invoke('proxy:apply', { pcCodigo }),
+  // Celulares de la oficina: el panel sólo sabe si mostrar el botón; el enlace queda en main.
+  celularesEstado: (pcCodigo) => ipcRenderer.invoke('celulares:estado', { pcCodigo }),
+  celularesAbrir:  (pcCodigo) => ipcRenderer.invoke('celulares:abrir', { pcCodigo }),
   // Switch de backend de Agentes (casinodrex ⇄ bet300). El proxy no se toca (misma partición).
   getAgentBackend: () => ipcRenderer.invoke('agent:get-backend'),
   setAgentBackend: (backend) => ipcRenderer.invoke('agent:set-backend', { backend }),
