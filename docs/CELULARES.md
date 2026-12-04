@@ -152,6 +152,51 @@ Ejecutable para la PC del encargado: `instalador\NODO-Celulares-0.1.1.exe` (NSIS
     cambiado_por = excluded.cambiado_por, updated_at = now();
   ```
 
+## Prueba de Juan (4/12 tarde) y cambios
+
+- Prendidas `P1`, `X` y `XPRUEBA` con el enlace `http://127.0.0.1:8790/`: NODO Celulares corre en PCGAMERRR,
+  con un Moto G30 por cable. Desde la misma PC no pide clave; por el túnel o desde una página de afuera, sí.
+- **NODO Celulares 0.1.2** (adjunto a la release v2.2.2):
+  - "WhatsApp" abre la pantalla y WhatsApp en el celular a la vez. Usa `am start` (≈0,2 s; `monkey` tardaba ≈2,5 s).
+  - Cada ficha dice cómo llega el celular: "Conectado · cable" o "Conectado · Wi-Fi".
+  - Lista cada 3 s. La ventana del celular se reconecta sola si se desconecta.
+  - Pantalla más nítida: 960 px, 2 Mbps, 30 fps.
+  - Ctrl+V en la ventana del celular pega allá lo copiado en la PC (probado: el texto llegó al buscador del
+    celular). Lo que se copia en el celular queda en la PC; si el navegador no deja, sale un botón "Copiar en la
+    PC". Sin la caja "More" (en inglés) y sin el zoom de Ctrl.
+- **Galería**:
+  - Carpetas con fechas puntuales y el interruptor "Sí o sí esos días". Esos flyers salen en cada turno de cada
+    celular y reemplazan el sorteo, incluso en turnos ya copiados sin publicar. Simulado: 9 de 9 turnos del 25,
+    ninguno otro día.
+  - "Al marcar publicado, borrar del celular" (prendido por defecto).
+
+### 0.1.3 (4/12): instalado en PCGAMERRR
+
+- Ícono al lado del reloj (`bandeja.ps1`, PowerShell + Windows Forms, viene en Windows). Verde si anda, gris si
+  está arrancando, y la cantidad de celulares al pasar el mouse. Doble clic abre el panel. Con clic derecho:
+  abrir, copiar el enlace o detener (pide confirmación).
+- Trae el adb oficial de Google (`bin\adb`, firmado). Sólo se usa si la PC no tiene otro.
+- Falta para una PC nueva:
+  - emparejar por Wi-Fi (Android 11+ pide un código);
+  - que el enlace llegue solo a Supabase;
+  - el permiso del firewall la primera vez;
+  - el driver USB en celulares que Windows no reconozca solo.
+
+### 0.1.4 (4/12): los Estados de WhatsApp dentro de la ventana de Celulares
+
+- La galería de flyers viene dentro del instalador (`estados\`). Corre como hijo del servidor, con su
+  vigilante, y escucha sólo en esta PC (127.0.0.1:8787). Los operadores entran por el portero, con la misma
+  clave, en `/estados/`. Datos en `...\NodoCelulares\datos\estados`.
+- Pestañas "Celulares" y "Estados de WhatsApp" arriba de todo. La de Estados muestra un globito amarillo
+  cuando hay fotos para aprobar. Desde NODO el operador arma, cambia, agrega y copia los flyers de cada
+  turno.
+- Lo que se sube desde un celular (USB o página en el celular) cae en "Para revisar", fuera de la rotación.
+  En NODO aparece el aviso en Hoy y la vista "Para aprobar": una foto por vez con un botón por categoría
+  (las carpetas que haya + "Juegos y premios" y "Bonos", + "Otra…") y "Descartar". La categoría nueva se
+  crea y entra en los estados. Probado con un clic en la página real: la foto pasó a Bonos y la carpeta
+  quedó en rotación.
+- Pendiente: por el portero todos entran como administrador de la galería, Ajustes incluido.
+
 ## Sin verificar todavía
 
 - **Prueba con un celular real**: que la imagen aparezca en la galería, el Compartir con varias imágenes
