@@ -1,0 +1,251 @@
+diff --git a/build.config.override.json b/build.config.override.json
+index 0967ef4..26d5021 100644
+--- a/build.config.override.json
++++ b/build.config.override.json
+@@ -1 +1,6 @@
+-{}
++{
++  "INCLUDE_ADB_SHELL": false,
++  "INCLUDE_DEV_TOOLS": false,
++  "INCLUDE_FILE_LISTING": true,
++  "INCLUDE_APPL": false
++}
+diff --git a/src/app/googDevice/KeyInputHandler.ts b/src/app/googDevice/KeyInputHandler.ts
+index 9b6bd74..79291da 100644
+--- a/src/app/googDevice/KeyInputHandler.ts
++++ b/src/app/googDevice/KeyInputHandler.ts
+@@ -11,6 +11,10 @@ export class KeyInputHandler {
+     private static readonly listeners: Set<KeyEventListener> = new Set();
+     private static handler = (event: Event): void => {
+         const keyboardEvent = event as KeyboardEvent;
++        // NODO Celulares: Ctrl+V pega lo copiado en la PC (evento paste en StreamClientScrcpy), no va como tecla.
++        if ((keyboardEvent.ctrlKey || keyboardEvent.metaKey) && keyboardEvent.code === 'KeyV') {
++            return;
++        }
+         const keyCode = KeyToCodeMap.get(keyboardEvent.code);
+         if (!keyCode) {
+             return;
+diff --git a/src/app/googDevice/client/StreamClientScrcpy.ts b/src/app/googDevice/client/StreamClientScrcpy.ts
+index ba13d4b..8426a8e 100644
+--- a/src/app/googDevice/client/StreamClientScrcpy.ts
++++ b/src/app/googDevice/client/StreamClientScrcpy.ts
+@@ -257,6 +257,17 @@ export class StreamClientScrcpy
+     };
+ 
+     public onDisconnected = (): void => {
++        // NODO Celulares: si el celular se desconecta (cable, Wi-Fi), avisa y se vuelve a conectar solo.
++        if (!document.getElementById('nodo-reconecta')) {
++            const d = document.createElement('div');
++            d.id = 'nodo-reconecta';
++            d.textContent = 'El celular se desconectó de la PC. Se vuelve a conectar solo cuando vuelva…';
++            d.style.cssText =
++                'position:fixed;inset:0;z-index:9998;display:flex;align-items:center;justify-content:center;text-align:center;' +
++                'padding:24px;background:rgba(10,14,12,.88);color:#e6f4ec;font:600 16px system-ui,sans-serif;line-height:1.5';
++            document.body.appendChild(d);
++        }
++        setTimeout(() => location.reload(), 4000);
+         this.streamReceiver.off('deviceMessage', this.OnDeviceMessage);
+         this.streamReceiver.off('video', this.onVideo);
+         this.streamReceiver.off('clientsStats', this.onClientsStats);
+@@ -326,6 +337,21 @@ export class StreamClientScrcpy
+         };
+ 
+         const googMoreBox = (this.moreBox = new GoogMoreBox(udid, player, this));
++        // NODO Celulares: Ctrl+V pone en el celular lo copiado en la PC y lo pega en el campo abierto del celular.
++        document.title = 'Ctrl+V pega en el celular · ' + document.title;
++        document.addEventListener('paste', (ev: ClipboardEvent) => {
++            const destino = ev.target as HTMLElement | null;
++            if (destino && destino.closest && destino.closest('input, textarea')) {
++                return;
++            }
++            const texto = (ev.clipboardData && ev.clipboardData.getData('text/plain')) || '';
++            if (!texto) {
++                return;
++            }
++            ev.preventDefault();
++            this.sendMessage(CommandControlMessage.createSetClipboardCommand(texto, true));
++            GoogMoreBox.aviso('Pegado en el celular');
++        });
+         const moreBox = googMoreBox.getHolderElement();
+         googMoreBox.setOnStop(stop);
+         const googToolBox = GoogToolBox.createToolBox(udid, player, this, moreBox, {
+diff --git a/src/app/googDevice/toolbox/GoogMoreBox.ts b/src/app/googDevice/toolbox/GoogMoreBox.ts
+index 7e35345..2d56307 100644
+--- a/src/app/googDevice/toolbox/GoogMoreBox.ts
++++ b/src/app/googDevice/toolbox/GoogMoreBox.ts
+@@ -286,8 +286,71 @@ export class GoogMoreBox {
+             return;
+         }
+         this.input.value = ev.getText();
+-        this.input.select();
+-        document.execCommand('copy');
++        GoogMoreBox.copiarEnLaPC(ev.getText());
++    }
++
++    // NODO Celulares: lo que se copia en el celular queda copiado en la PC. Si el navegador no deja copiar
++    // solo (página sin https), aparece un botón "Copiar" que lo hace con el clic.
++    public static copiarEnLaPC(texto: string): void {
++        if (!texto) {
++            return;
++        }
++        const conClic = (): boolean => {
++            const t = document.createElement('textarea');
++            t.value = texto;
++            t.style.position = 'fixed';
++            t.style.opacity = '0';
++            document.body.appendChild(t);
++            t.select();
++            let ok = false;
++            try {
++                ok = document.execCommand('copy');
++            } catch (e) {
++                ok = false;
++            }
++            t.remove();
++            return ok;
++        };
++        const pedirClic = (): void => {
++            const viejo = document.getElementById('nodo-copiar');
++            if (viejo) {
++                viejo.remove();
++            }
++            const b = document.createElement('button');
++            b.id = 'nodo-copiar';
++            b.textContent = 'Copiar en la PC: ' + (texto.length > 28 ? texto.slice(0, 28) + '…' : texto);
++            b.style.cssText =
++                'position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:9999;background:#1f7a4d;color:#fff;border:0;' +
++                'font:600 13px system-ui,sans-serif;padding:8px 12px;border-radius:10px;cursor:pointer;max-width:90vw;overflow:hidden;' +
++                'text-overflow:ellipsis;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.4)';
++            b.onclick = () => {
++                b.remove();
++                GoogMoreBox.aviso(conClic() ? 'Copiado en la PC' : 'No se pudo copiar');
++            };
++            document.body.appendChild(b);
++            setTimeout(() => b.remove(), 15000);
++        };
++        if (navigator.clipboard && window.isSecureContext) {
++            navigator.clipboard.writeText(texto).then(
++                () => GoogMoreBox.aviso('Copiado del celular a la PC'),
++                () => (conClic() ? GoogMoreBox.aviso('Copiado del celular a la PC') : pedirClic()),
++            );
++        } else if (conClic()) {
++            GoogMoreBox.aviso('Copiado del celular a la PC');
++        } else {
++            pedirClic();
++        }
++    }
++
++    public static aviso(texto: string): void {
++        const d = document.createElement('div');
++        d.textContent = texto;
++        d.style.cssText =
++            'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9999;background:#1f7a4d;color:#fff;' +
++            'font:600 14px system-ui,sans-serif;padding:8px 14px;border-radius:10px;box-shadow:0 4px 14px rgba(0,0,0,.4);' +
++            'pointer-events:none;white-space:nowrap';
++        document.body.appendChild(d);
++        setTimeout(() => d.remove(), 1800);
+     }
+ 
+     private static wrap(
+diff --git a/src/app/googDevice/toolbox/GoogToolBox.ts b/src/app/googDevice/toolbox/GoogToolBox.ts
+index 4043387..7e6db38 100644
+--- a/src/app/googDevice/toolbox/GoogToolBox.ts
++++ b/src/app/googDevice/toolbox/GoogToolBox.ts
+@@ -110,7 +110,8 @@ export class GoogToolBox extends ToolBox {
+         }
+         elements.push(keyboard);
+ 
+-        if (moreBox) {
++        // NODO Celulares: sin el botón "More" (su caja está en inglés y no se usa). Se vuelve a ver con data-nodo-mas="1".
++        if (moreBox && moreBox.dataset.nodoMas === '1') {
+             const displayId = player.getVideoSettings().displayId;
+             const id = `show_more_${udid}_${playerName}_${displayId}`;
+             const more = new ToolBoxCheckbox('More', SvgImage.Icon.MORE, id);
+diff --git a/src/app/interactionHandler/FeaturedInteractionHandler.ts b/src/app/interactionHandler/FeaturedInteractionHandler.ts
+index d4b1a84..f4bbb86 100644
+--- a/src/app/interactionHandler/FeaturedInteractionHandler.ts
++++ b/src/app/interactionHandler/FeaturedInteractionHandler.ts
+@@ -96,6 +96,9 @@ export class FeaturedInteractionHandler extends InteractionHandler {
+     }
+ 
+     protected onKey(event: KeyboardEvent): void {
++        if (InteractionHandler.SIN_MULTITOQUE) {
++            return;
++        }
+         if (!this.lastPosition) {
+             return;
+         }
+diff --git a/src/app/interactionHandler/InteractionHandler.ts b/src/app/interactionHandler/InteractionHandler.ts
+index 8a739b2..e550071 100644
+--- a/src/app/interactionHandler/InteractionHandler.ts
++++ b/src/app/interactionHandler/InteractionHandler.ts
+@@ -54,6 +54,8 @@ export type KeyEventNames = 'keydown' | 'keyup';
+ 
+ export abstract class InteractionHandler {
+     protected static readonly SIMULATE_MULTI_TOUCH = 'SIMULATE_MULTI_TOUCH';
++    // NODO Celulares: sin el zoom de dos dedos con Ctrl (molesta al copiar y pegar; Juan, 4/12).
++    public static readonly SIN_MULTITOQUE: boolean = true;
+     protected static readonly STROKE_STYLE: string = '#00BEA4';
+     protected static EVENT_ACTION_MAP: Record<string, number> = {
+         touchstart: MotionEvent.ACTION_DOWN,
+@@ -322,6 +324,7 @@ export abstract class InteractionHandler {
+         ctrlKey: boolean,
+         shiftKey: boolean,
+     ): Touch[] | null {
++        ctrlKey = ctrlKey && !InteractionHandler.SIN_MULTITOQUE;
+         const touchOnClient = InteractionHandler.buildTouchOnClient(e, screenInfo);
+         if (!touchOnClient) {
+             return null;
+diff --git a/src/app/player/MsePlayer.ts b/src/app/player/MsePlayer.ts
+index 3f645ed..5a4c7d0 100644
+--- a/src/app/player/MsePlayer.ts
++++ b/src/app/player/MsePlayer.ts
+@@ -21,10 +21,11 @@ export class MsePlayer extends BasePlayer {
+     public static readonly playerCodeName = 'mse';
+     public static readonly preferredVideoSettings: VideoSettings = new VideoSettings({
+         lockedVideoOrientation: -1,
+-        bitrate: 7340032,
+-        maxFps: 60,
+-        iFrameInterval: 10,
+-        bounds: new Size(720, 720),
++        // NODO Celulares: nítido para leer montos y alias, y liviano para verlo desde afuera.
++        bitrate: 2097152,
++        maxFps: 30,
++        iFrameInterval: 5,
++        bounds: new Size(960, 960),
+         sendFrameMeta: false,
+     });
+     private static DEFAULT_FRAMES_PER_FRAGMENT = 1;
+diff --git a/src/app/player/WebCodecsPlayer.ts b/src/app/player/WebCodecsPlayer.ts
+index 6e942cf..5e35ab8 100644
+--- a/src/app/player/WebCodecsPlayer.ts
++++ b/src/app/player/WebCodecsPlayer.ts
+@@ -24,10 +24,11 @@ export class WebCodecsPlayer extends BaseCanvasBasedPlayer {
+ 
+     public static readonly preferredVideoSettings: VideoSettings = new VideoSettings({
+         lockedVideoOrientation: -1,
+-        bitrate: 524288,
+-        maxFps: 24,
++        // NODO Celulares: nítido para leer montos y alias, y liviano para verlo desde afuera.
++        bitrate: 2097152,
++        maxFps: 30,
+         iFrameInterval: 5,
+-        bounds: new Size(480, 480),
++        bounds: new Size(960, 960),
+         sendFrameMeta: false,
+     });
+ 
+diff --git a/src/server/services/HttpServer.ts b/src/server/services/HttpServer.ts
+index f941dfc..693a42d 100644
+--- a/src/server/services/HttpServer.ts
++++ b/src/server/services/HttpServer.ts
+@@ -127,7 +127,8 @@ export class HttpServer extends TypedEmitter<HttpServerEvents> implements Servic
+                 server = http.createServer(options, currentApp);
+             }
+             this.servers.push({ server, port });
+-            server.listen(port, () => {
++            // NODO Celulares: solo dentro de la PC; afuera se entra por el portero con clave.
++            server.listen(port, process.env.WS_SCRCPY_HOST || undefined, () => {
+                 Utils.printListeningMsg(proto, port, PATHNAME);
+             });
+         });

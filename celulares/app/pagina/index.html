@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Celulares</title>
+<link rel="stylesheet" href="/pagina/estilo.css">
+</head>
+<body data-modo="operador">
+<main>
+  <div class="cabecera">
+    <h1>Celulares</h1>
+    <span class="oficina" id="oficina"></span>
+    <span class="pastilla ok" id="cuentaOk" hidden></span>
+    <span class="pastilla mal" id="cuentaMal" hidden></span>
+  </div>
+  <nav class="pestanas" aria-label="Secciones"><a href="/" class="activa">Celulares</a><a href="/estados/#hoy" id="pestanaEstados">Estados de WhatsApp <span id="pendientes" class="pendientes" hidden></span></a></nav>
+  <input class="buscar" id="buscar" type="search" placeholder="Buscar celular…" autocomplete="off">
+  <div id="listas"></div>
+</main>
+<script src="/pagina/celulares.js"></script>
+</body>
+</html>

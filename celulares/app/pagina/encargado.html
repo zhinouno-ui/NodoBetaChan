@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NODO Celulares</title>
+<link rel="stylesheet" href="/pagina/estilo.css">
+</head>
+<body data-modo="encargado">
+<main>
+  <div class="cabecera">
+    <h1>NODO Celulares</h1>
+    <span class="oficina" id="oficina"></span>
+    <span class="pastilla" id="estServidor">Servidor</span>
+    <span class="pastilla" id="estPantallas">Pantallas</span>
+    <span class="pastilla" id="estInternet">Internet</span>
+  </div>
+
+  <h2>Enlace para los operadores</h2>
+  <div class="caja">
+    <div id="enlaces"></div>
+    <p class="nota">Este enlace se pega en NODO (o se abre en el navegador) y muestra los celulares de esta PC. Quien lo tenga puede manejarlos: pasalo solo a tu oficina.</p>
+    <div class="acciones"><button id="btnClave">Cambiar el enlace</button><a class="boton" href="http://127.0.0.1:8787/#hoy" target="_blank">Estados de WhatsApp (flyers)</a></div>
+  </div>
+
+  <h2>Celulares</h2>
+  <div class="acciones" style="margin-top:0">
+    <button id="btnReconectar">Reconectar caídos</button>
+    <input class="texto" id="dirWifi" placeholder="Conectar por Wi-Fi: 192.168.1.20:5555" style="max-width:300px">
+    <button id="btnWifi">Conectar</button>
+  </div>
+  <div id="listas"></div>
+</main>
+<script src="/pagina/celulares.js"></script>
+</body>
+</html>

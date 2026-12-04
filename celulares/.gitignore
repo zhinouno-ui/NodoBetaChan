@@ -1,0 +1,20 @@
+# Programas de terceros: se bajan de sus páginas oficiales (ver README).
+bin/node.exe
+bin/adb/
+bin/cloudflared.exe
+
+# Instaladores armados: quedan en la PC, no en git.
+instalador/*.exe
+
+# Dependencias de las pantallas: se instalan con npm (ver README).
+pantallas/ws-scrcpy/dist/node_modules/
+
+# Estado de la máquina.
+detener.flag
+*.log
+
+# El .gitignore de NODO ignora toda carpeta dist/ y todo sw.js; estos dos sí van:
+# las pantallas compiladas con nuestros parches y el service worker de la galería.
+!/pantallas/ws-scrcpy/dist/
+/pantallas/ws-scrcpy/dist/node_modules/
+!/estados/public/sw.js
