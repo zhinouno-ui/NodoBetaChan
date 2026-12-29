@@ -103,8 +103,12 @@ function _pintarAvisoLineas(d){
   const filas = caidas.map(function(l){
     const m = Number(l.minutos||0);
     const cuanto = m>=120 ? (Math.round(m/60)+' horas') : (m+' minutos');
+    // Abrir el celular de esa línea con WhatsApp (Juan, 21/12): sólo en NODO de escritorio con celulares.
+    const abrir = (window.ctrlElectron && ctrlElectron.celularesAbrirEn && typeof window.nodoAbrirLineaEnCelular === 'function')
+      ? ' <button type="button" class="mini-btn" data-linea="'+escapeHtml(String(l.nombre||''))+'" onclick="nodoAbrirLineaEnCelular(this)" oncontextmenu="event.preventDefault();nodoAbrirLineaEnCelular(this,true)" title="Abre el celular de esta línea con WhatsApp · clic derecho: elegir otro celular" style="padding:2px 8px;font-size:11px;background:#1f3d2c;border:1px solid #25d366;color:#d9fbe6">📱 Abrir celular</button>'
+      : '';
     return '<li style="margin:2px 0"><b>'+escapeHtml(String(l.nombre||''))+'</b> — '
-      + escapeHtml(String(l.motivo||'caída'))+' hace <b>'+cuanto+'</b></li>';
+      + escapeHtml(String(l.motivo||'caída'))+' hace <b>'+cuanto+'</b>'+abrir+'</li>';
   }).join('');
 
   cont.innerHTML = '<div class="alert-box" style="background:#3a1a1a;color:#ffd0d0;border-left:3px solid #d94545">'

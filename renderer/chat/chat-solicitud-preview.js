@@ -106,12 +106,15 @@
       if(solTicket) return solTicket;
     }
 
-    // Prioridad 3: Si el ticket actual de chat tiene una imagen reciente enviada por el usuario
+    // Prioridad 3: Si el ticket actual de chat tiene una imagen reciente enviada por el usuario. No hay pedido:
+    // la tarjeta no puede aprobar nada. Antes llevaba el número de la consulta de soporte y "Aprobar" abría esa
+    // consulta como si fuera una carga: sin usuario, con el monto en negativo y saliendo como retiro (Juan, 16/12).
     if(window.__nodoChatCurrentTicket){
       const imgReciente = fotosDelJugadorEnElChat()[0] || null;
       if(imgReciente){
         return {
-          ID: window.__nodoChatCurrentTicket.masterId || window.__nodoChatCurrentTicket.solicitudId || 'CHAT',
+          _desdeChat: true,
+          ID: 'CHAT',
           USUARIO: usuario,
           TIPO: 'CARGA',
           MONTO_DECLARADO: 0,
@@ -193,7 +196,8 @@
         _yaProcesadoPrevio: {
           hora: '14:20',
           opId: '88391',
-          monto: 10000
+          monto: 10000,
+          cerca: true
         },
         _simOcr: {
           esComprobante: true,
@@ -210,12 +214,30 @@
     return null;
   }
 
-  // ── 4. Chequeo anti-duplicados en historial ──────────────────────────────────
-  function verificarSiMontoYaProcesado(usuario, monto, tipo){
+  // ── 4. ¿Ya se le acreditó este mismo monto? ──────────────────────────────────
+  // Devuelve la última igual de las 12 horas anteriores. `cerca` dice si parece repetida: se acreditó hasta 10 minutos
+  // antes de este pedido, después de que entró, o es de este mismo pedido. Más vieja es sólo un dato: puede ser la misma
+  // transferencia, y eso se ve en la hora del movimiento (Juan, 26/12: "explica que PUEDE ser una vieja pero sin
+  // imposibilitar"). Medido en 7 oficinas, 14 días: con otra igual de hace 2 minutos o menos se rechaza el 44 %; hasta 5,
+  // el 8 %; hasta 10, el 4 %; de ahí en adelante, lo mismo que una carga cualquiera. Y en P4 una de cada tres tiene otra
+  // igual en las 12 horas anteriores: avisar en amarillo por todas enseñaba a no mirar el aviso.
+  const REPETIDA_MS = 10 * 60 * 1000;
+  const SI_ACREDITO = /^(OK|ACREDITADA|APROBADA|COMPLETADA|PAGADA|SIN_COMPROBAR)$/;   // una con error o revertida no se acreditó
+  function horaDe(ms){
+    try{ return new Date(ms).toLocaleTimeString('es-AR', { timeZone:'America/Argentina/Buenos_Aires', hour:'2-digit', minute:'2-digit', hour12:false }); }
+    catch(_e){ return ''; }
+  }
+  function haceRato(ms){
+    const min = Math.max(0, Math.round((Date.now() - ms) / 60000));
+    return min < 1 ? 'recién' : (min < 60 ? 'hace ' + min + ' min' : 'hace ' + Math.round(min / 60) + ' h');
+  }
+  function verificarSiMontoYaProcesado(usuario, monto, tipo, pedido){
     if(!usuario || !monto) return null;
     const u = String(usuario).trim().toLowerCase();
     const t = String(tipo || 'CARGA').toUpperCase();
     const mNum = Math.abs(Number(monto));
+    const pedidoId = String((pedido && pedido.id) || '');
+    const pedidoMs = Date.parse((pedido && pedido.fecha) || '') || Date.now();
 
     const hist = Array.isArray(window._historialData)
       ? window._historialData
@@ -223,22 +245,35 @@
 
     const hace12hs = Date.now() - (12 * 60 * 60 * 1000);
 
+    let ultima = null, ultimaMs = 0, veces = 0, misma = false;
     for(const h of hist){
-      const uH = String(h.usuario || h.USUARIO || '').trim().toLowerCase();
-      const tH = String(h.tipo || h.TIPO || '').toUpperCase();
+      if(!h || String(h.usuario || h.USUARIO || '').trim().toLowerCase() !== u) continue;
+      if(String(h.tipo || h.TIPO || '').toUpperCase() !== t) continue;
       const mH = Math.abs(Number(h.monto || h.MONTO || 0));
       const fechaMs = new Date(h.created_at || h.fecha || 0).getTime();
-
-      if(uH === u && tH === t && mH === mNum && fechaMs >= hace12hs){
-        const fechaTxt = new Date(fechaMs).toLocaleTimeString('es-AR', {hour:'2-digit', minute:'2-digit'});
-        return {
-          hora: fechaTxt,
-          opId: h.id || h.solicitud_id || '—',
-          monto: mH
-        };
-      }
+      if(mH !== mNum || !(fechaMs >= hace12hs)) continue;
+      const estado = String(h.estado || h.ESTADO || '').toUpperCase();
+      if(estado && !SI_ACREDITO.test(estado)) continue;
+      // El bono y la devolución de un retiro van como CARGA, pero no son una transferencia del jugador.
+      if(h.reversion_de || String(h.origen || (h._raw && h._raw.origen) || '').toUpperCase() === 'PROMO_BONO') continue;
+      veces++;
+      if(pedidoId && String(h.solicitud_id || '') === pedidoId) misma = true;
+      if(!ultima || fechaMs > ultimaMs){ ultima = h; ultimaMs = fechaMs; }
     }
-    return null;
+    if(!ultima) return null;
+    return {
+      ts: ultimaMs,
+      hora: horaDe(ultimaMs),
+      hace: haceRato(ultimaMs),
+      cerca: misma || ultimaMs >= pedidoMs - REPETIDA_MS,
+      misma: misma,
+      veces: veces,
+      opId: ultima.id || ultima.solicitud_id || '—',
+      monto: mNum,
+      // Para el cartel nuevo de Aprobar: en qué billetera y quién.
+      billetera: String(ultima.billetera_nombre || ultima.BILLETERA_NOMBRE || '').trim(),
+      operador: String(ultima.operador || '').trim()
+    };
   }
 
   // ── 5. Análisis con Gemini Vision (con fallback automático de modelos) ───────
@@ -389,6 +424,13 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
     return fotos[0] || null;
   }
   try{ window._nodoFotoDelPedidoEnElChat = fotoDelPedidoEnElChat; }catch(_e){}
+  // Para el cartel nuevo de Aprobar (renderer/portal/cartel-aprobar.js): la lectura de la foto ya hecha (sin
+  // volver a pedirla), pedirla, y si ya se le acreditó el mismo monto. Son las mismas de esta tarjeta.
+  try{
+    window._nodoOcrDe = function(url){ return (url && ocrCache.has(url)) ? ocrCache.get(url) : null; };
+    window._nodoLeerComprobante = analizarComprobanteConGemini;
+    window._nodoMontoYaProcesado = verificarSiMontoYaProcesado;
+  }catch(_e){}
   async function renderBannerSolicitud(contenedorId, usuarioActual){
     const container = document.getElementById(contenedorId);
     if(!container) return;
@@ -438,7 +480,9 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
     const billetera = (billeteraDeclarada !== '—' && billeteraDeclarada !== '') ? billeteraDeclarada : ((ocr && ocr.banco) ? ocr.banco : '—');
 
     // Chequeo de duplicados en el día
-    const prev = sol._yaProcesadoPrevio || (monto > 0 ? verificarSiMontoYaProcesado(usuarioActual, monto, tipo) : null);
+    const anteriorIgual = sol._yaProcesadoPrevio || (monto > 0 ? verificarSiMontoYaProcesado(usuarioActual, monto, tipo, { id: solId, fecha: sol.FECHA_CREACION || sol.created_at || sol.fecha }) : null);
+    // En un retiro cualquiera de las últimas 12 h cuenta (es uno por día). En una carga, sólo la de hace un rato.
+    const prev = anteriorIgual && (anteriorIgual.cerca || !esCarga) ? anteriorIgual : null;
 
     // Determinar Semáforo (Verde, Ámbar, Rojo, Azul)
     let semaforo = 'ambar';
@@ -449,7 +493,7 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
 
     if(prev){
       semaforo = 'rojo';
-      resumenEstado = `⛔ ALERTA: Monto de ${fmtMoney(monto)} ya procesado a las ${prev.hora} (Op #${prev.opId})`;
+      resumenEstado = esCarga ? `⚠️ Ya se le acreditó ${fmtMoney(monto)} a las ${prev.hora}` : `⚠️ Ya se le pagó ${fmtMoney(monto)} a las ${prev.hora}`;
     } else if(ocr && ocr.esProgramada){
       semaforo = 'rojo';
       resumenEstado = '⛔ ALERTA: Transferencia PROGRAMADA (no debitada)';
@@ -502,7 +546,7 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
       try{
         const d = new Date(fechaSolStr);
         if(!isNaN(d.getTime())){
-          fechaFormatted = d.toLocaleDateString('es-AR', {day:'2-digit', month:'2-digit'}) + ' ' + d.toLocaleTimeString('es-AR', {hour:'2-digit', minute:'2-digit'});
+          fechaFormatted = d.toLocaleDateString('es-AR', {day:'2-digit', month:'2-digit'}) + ' ' + horaDe(d.getTime());
         }
       }catch(_e){}
     }
@@ -514,6 +558,13 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
     const clicToggle   = 'window.nodoToggleSolBanner(' + jsArg(contenedorId) + ',' + jsArg(usuarioActual) + ')';
     const clicAprobar  = 'window.nodoAprobarSolDesdeChat(' + jsArg(solId) + ', ' + (Number(monto) || 0) + ', ' + jsArg(titular) + ')';
     const clicRechazar = 'window.nodoRechazarSolDesdeChat(' + jsArg(solId) + ')';
+    // Sin pedido (sólo el comprobante en el chat): no hay nada que rechazar, y el botón abre la operación con el
+    // jugador del chat y un selector Carga / Retiro.
+    const desdeChat = sol._desdeChat === true;
+    const botonOperar = '<button class="nodo-sol-btn-aprobar" type="button" onclick="window.nodoOperarDesdeChat(this)"'
+      + ' data-u="' + esc(usuarioActual) + '" data-m="' + esc(String(Math.round(Number(monto) || 0))) + '">💳 Cargar o retirar</button>';
+    const tituloCompacto = desdeChat ? '📎 Comprobante en el chat · sin pedido' : ((tipo === 'RETIRO' ? '⬇️ Retiro' : '💳 Carga') + ' #' + esc(solId));
+    const tituloDesplegado = desdeChat ? '📎 COMPROBANTE EN EL CHAT · SIN PEDIDO' : ((tipo === 'RETIRO' ? '⬇️ SOLICITUD RETIRO' : '💳 SOLICITUD CARGA') + ' #' + esc(solId));
     const demoBotones = sol._isDemo ? `
               <div class="nodo-dev-sol-tester">
                 <button class="mini-btn green" type="button" onclick="window.nodoDemoPreview('verde')" title="Verde: OK">🟢</button>
@@ -525,11 +576,19 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
     // PLEGADA: lo justo para decidir sin ocupar medio chat (Juan, 8/11: "Ver detalle" y "Ocultar detalle"
     // se veían iguales). Monto, estado y los dos botones; una alerta roja se ve igual en el estado y en
     // "Forzar". Desplegada: la tarjeta completa, con destino, titular, alertas y comprobante.
+    // La tarjeta del cartel nuevo de Aprobar (Juan, 22/12): las billeteras son los botones, como en el cartel.
+    // Con el cartel anterior elegido devuelve '' y queda la tarjeta de siempre. "▼ Detalle" abre la de abajo.
+    if(!desplegado && !desdeChat && !sol._isDemo && typeof window.nodoCartelChatHtml === 'function'){
+      let nuevo = '';
+      try{ nuevo = window.nodoCartelChatHtml(sol, usuarioActual, { foto: comprobanteUrl, ocr: ocr, toggle: clicToggle }) || ''; }
+      catch(e){ console.warn('[chat] tarjeta del cartel nuevo', e); nuevo = ''; }
+      if(nuevo){ container.innerHTML = nuevo; return; }
+    }
     if(!desplegado){
       container.innerHTML = `
       <div class="nodo-sol-pill nodo-sol-compacta" style="border:1px solid ${colorBorder}">
         <div class="nodo-sol-tag-header">
-          <span>${tipo === 'RETIRO' ? '⬇️ Retiro' : '💳 Carga'} #${esc(solId)} · ${esc(fechaFormatted)}</span>
+          <span>${tituloCompacto} · ${esc(fechaFormatted)}</span>
           <div style="display:flex;align-items:center;gap:6px" onclick="event.stopPropagation()">
             ${demoBotones}
             <button class="nodo-sol-btn-toggle" type="button" onclick="${clicToggle}">▼ Ver detalle</button>
@@ -541,8 +600,8 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
             <span class="nodo-sol-compacta-estado" style="color:${colorEstado}">${esc(String(resumenEstado).split(' · ')[0])}</span>
           </div>
           <div class="nodo-sol-compacta-acciones">
-            <button class="nodo-sol-btn-rechazar" type="button" title="Rechazar" onclick="${clicRechazar}">✕</button>
-            <button class="nodo-sol-btn-aprobar" type="button" onclick="${clicAprobar}" ${prev ? 'style="border-color:#ef4444;background:#b91c1c"' : ''}>${prev ? '⚠ Forzar' : '⚡ Aprobar'}</button>
+            ${desdeChat ? botonOperar : `<button class="nodo-sol-btn-rechazar" type="button" title="Rechazar" onclick="${clicRechazar}">✕</button>
+            <button class="nodo-sol-btn-aprobar" type="button" onclick="${clicAprobar}" ${prev ? 'style="border-color:#ef4444;background:#b91c1c"' : ''}>${prev ? '⚠ Forzar' : '⚡ Aprobar'}</button>`}
           </div>
         </div>
       </div>`;
@@ -552,7 +611,7 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
     let html = `
       <div class="nodo-sol-pill" style="border:1px solid ${colorBorder}">
         <div class="nodo-sol-tag-header">
-          <span>${tipo === 'RETIRO' ? '⬇️ SOLICITUD RETIRO' : '💳 SOLICITUD CARGA'} #${esc(solId)}</span>
+          <span>${tituloDesplegado}</span>
           <div style="display:flex;align-items:center;gap:6px" onclick="event.stopPropagation()">
             ${demoBotones}
             <button class="nodo-sol-btn-toggle" type="button" onclick="${clicToggle}">▲ Ocultar detalle</button>
@@ -596,9 +655,11 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
 
         ${prev ? `
           <div class="nodo-sol-alerta-roja">
-            ⛔ CUIDADO: Este usuario ya ${esCarga ? 'recibió una carga' : 'cobró un retiro'} de ${fmtMoney(prev.monto)} hoy a las ${prev.hora} (Op #${prev.opId}).
+            ⚠️ ${esCarga ? 'Ya se le acreditó' : 'Ya se le pagó'} ${fmtMoney(prev.monto)} a las ${prev.hora}${prev.hace ? ' (' + prev.hace + ')' : ''}. ${esCarga ? 'Si es la misma transferencia, es repetida.' : ''}
           </div>
-        ` : ''}
+        ` : (anteriorIgual ? `
+          <div class="nodo-sol-meta-row"><span class="val" style="font-weight:600;white-space:normal">Se le acreditó otra de ${fmtMoney(anteriorIgual.monto)} a las ${anteriorIgual.hora} (${anteriorIgual.hace}). Puede ser la misma transferencia: fijate la hora en la billetera.</span></div>
+        ` : '')}
 
         ${desplegado && comprobanteUrl ? `
           <div class="nodo-sol-panel-body">
@@ -626,12 +687,12 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
             ${esCarga ? (comprobanteUrl ? '📎 Comprobante adjunto' : 'Sin comprobante adjunto') : ''}
           </div>
           <div style="display:flex;gap:8px">
-            <button class="nodo-sol-btn-rechazar" type="button" onclick="${clicRechazar}">
+            ${desdeChat ? botonOperar : `<button class="nodo-sol-btn-rechazar" type="button" onclick="${clicRechazar}">
               ✕ Rechazar
             </button>
             <button class="nodo-sol-btn-aprobar" type="button" onclick="${clicAprobar}" ${prev ? 'style="border-color:#ef4444;background:#b91c1c"' : ''}>
               ${prev ? '⚠ Forzar Aprobación' : `⚡ Aprobar (${fmtMoney(monto)})`}
-            </button>
+            </button>`}
           </div>
         </div>
       </div>
@@ -683,6 +744,83 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
       if(typeof toast === 'function') toast('Abriendo rechazo de solicitud #' + solId + '...', 'yellow');
       else alert('Abrir rechazo de solicitud #' + solId);
     }
+  };
+
+  // ── 7b. Operar desde el chat, sin pedido ────────────────────────────────────
+  // El jugador mandó el comprobante por el chat pero no armó el pedido. Se abre la misma operación manual de
+  // Inicio, con su usuario ya puesto y un selector Carga / Retiro (Juan, 16/12). El monto va siempre en
+  // positivo: lo que decide si se carga o se retira es el selector, no el signo.
+  let _opChatTipo = 'CARGA';
+  function montoEnPesos(v){
+    const s = String(v == null ? '' : v).replace(/[^\d.,]/g, '');
+    if(!s) return 0;
+    // "5.000" y "5.000,50": el punto es de miles, la coma de decimales.
+    const n = Number(s.replace(/\./g, '').replace(',', '.'));
+    return Number.isFinite(n) ? n : 0;
+  }
+  try{ window._nodoMontoEnPesos = montoEnPesos; }catch(_e){}
+  window.nodoOpChatTipo = function(tipo){
+    _opChatTipo = tipo === 'RETIRO' ? 'RETIRO' : 'CARGA';
+    const base = 'flex:1;padding:9px 10px;border-radius:9px;border:1px solid;font-weight:800;cursor:pointer;';
+    const pintar = function(id, activo, color){
+      const b = document.getElementById(id);
+      if(b) b.setAttribute('style', base + (activo ? 'background:' + color + ';color:#fff;border-color:' + color : 'background:#0d1117;color:#c9d1d9;border-color:#30363d'));
+    };
+    pintar('opChatTipoCarga', _opChatTipo === 'CARGA', '#12b76a');
+    pintar('opChatTipoRetiro', _opChatTipo === 'RETIRO', '#dc2626');
+    const btn = document.getElementById('modalSaveBtn');
+    if(btn) btn.textContent = _opChatTipo === 'CARGA' ? 'Cargar' : 'Retirar';
+  };
+  window.nodoOperarDesdeChat = function(el){
+    const usuario = String((el && el.getAttribute('data-u')) || '').trim();
+    const monto = Number((el && el.getAttribute('data-m')) || 0) || 0;
+    if(typeof abrirModal !== 'function' || typeof ejecutarOperacionManual !== 'function'){
+      if(typeof toast === 'function') toast('No se pudo abrir la operación. Usá la operación manual de Inicio.', 'red');
+      return;
+    }
+    _opChatTipo = 'CARGA';
+    const sel = document.getElementById('manualBilletera');
+    const billeteras = sel && sel.options && sel.options.length
+      ? '<label style="color:#c0cad8;font-size:12px;font-weight:700">BILLETERA</label>'
+        + '<select id="opChatBilletera" style="margin-bottom:8px">' + sel.innerHTML + '</select>'
+      : '';
+    abrirModal('💳 Operar desde el chat',
+      '<div style="color:#c0cad8;font-size:12px;margin-bottom:10px">El jugador mandó el comprobante sin armar el pedido. Revisá el monto en la foto y elegí qué hacer.</div>'
+      + '<div style="display:flex;gap:8px;margin-bottom:10px">'
+      +   '<button type="button" id="opChatTipoCarga" onclick="nodoOpChatTipo(\x27CARGA\x27)">💳 Carga</button>'
+      +   '<button type="button" id="opChatTipoRetiro" onclick="nodoOpChatTipo(\x27RETIRO\x27)">🏧 Retiro</button>'
+      + '</div>'
+      + '<label style="color:#c0cad8;font-size:12px;font-weight:700">USUARIO</label>'
+      + '<input id="opChatUsuario" type="text" autocomplete="off" value="' + esc(usuario) + '" style="margin-bottom:8px">'
+      + '<label style="color:#c0cad8;font-size:12px;font-weight:700">MONTO</label>'
+      + '<input id="opChatMonto" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej: 5000" value="' + (monto > 0 ? esc(String(monto)) : '') + '" style="margin-bottom:8px">'
+      + billeteras
+      + '<div id="opChatRes" style="min-height:16px"></div>',
+      async function(){
+        const u = String((document.getElementById('opChatUsuario') || {}).value || '').trim();
+        const m = montoEnPesos((document.getElementById('opChatMonto') || {}).value);
+        const res = document.getElementById('opChatRes');
+        const decir = function(t){ if(res) res.innerHTML = '<span style="color:var(--red);font-size:12px">' + esc(t) + '</span>'; };
+        if(!u){ decir('Falta el usuario.'); return; }
+        if(!(m > 0)){ decir('Escribí el monto sin signo: el selector dice si es carga o retiro.'); return; }
+        const mu = document.getElementById('manualUsuario'), mm = document.getElementById('manualMonto');
+        if(!mu || !mm){ decir('No encontré la operación manual de Inicio.'); return; }
+        mu.value = u;
+        mm.value = (_opChatTipo === 'RETIRO' ? '-' : '') + String(m);
+        const elegida = document.getElementById('opChatBilletera'), mb = document.getElementById('manualBilletera');
+        if(elegida && mb && elegida.value) mb.value = elegida.value;
+        try{ cerrarModal(); }catch(_e){}
+        await ejecutarOperacionManual();
+      }, 'Cargar');
+    setTimeout(function(){
+      try{
+        window.nodoOpChatTipo('CARGA');
+        const elegida = document.getElementById('opChatBilletera');
+        if(elegida && sel) elegida.value = sel.value;
+        const campo = document.getElementById(usuario ? 'opChatMonto' : 'opChatUsuario');
+        if(campo) campo.focus();
+      }catch(_e){}
+    }, 30);
   };
 
   // ── 8. Hook al abrir o cambiar de chat ───────────────────────────────────────

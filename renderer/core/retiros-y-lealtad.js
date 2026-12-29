@@ -51,6 +51,18 @@ function _bl24Dia(d){
 }
 // Devuelve el retiro más reciente (24 h) de OTRA cuenta de la misma persona, o null.
 async function _retiro24hMismaPersona(usuario, extra){
+  // Primero el cruce del servidor (servidor/cobro-cruce.sql, 17/12): con índices, por cuenta, por titular en
+  // cualquier orden y por lo que ya decidió un operador. Si no contesta, sigue la búsqueda de siempre.
+  if(typeof window.nodoCobroCruce === 'function'){
+    const d = await window.nodoCobroCruce(usuario, extra && extra.destino, extra && extra.cbu, extra && extra.titular);
+    if(d){
+      const p = d.persona_24h;
+      if(!p) return null;
+      return { fila: { id: p.historial_id, usuario: p.otro, created_at: p.creado, monto: p.monto, pc_codigo: p.oficina,
+                       billetera_nombre: p.billetera },
+               porCuenta: p.por === 'CUENTA', porDecision: p.por === 'DECISION', titular: p.titular, destino: p.cuenta };
+    }
+  }
   if(typeof supabaseClient === 'undefined') return null;
   const u = String(usuario||'').trim(); if(!u) return null;
   const uN = normalizar(u);
@@ -85,7 +97,8 @@ async function _retiro24hMismaPersona(usuario, extra){
 }
 function _retiro24hResultadoPersona(usuario, hit){
   const h = hit.fila, fecha = new Date(h.created_at), proximo = new Date(fecha.getTime() + _BL_H24);
-  const como = hit.porCuenta ? 'a la misma cuenta de cobro' : 'a nombre del mismo titular';
+  // Al jugador no se le nombra el otro usuario (Juan, 17/12): un cruce equivocado no puede revelar una cuenta ajena.
+  const aQuien = hit.porCuenta ? 'a esta cuenta de cobro' : hit.porDecision ? 'a tu nombre desde otro usuario' : 'a nombre de este titular';
   return {
     bloqueado: true, advertencia: true, usuario, origen: 'MISMA_PERSONA',
     otroUsuario: h.usuario, porCuenta: hit.porCuenta, titular: hit.titular || null, destino: hit.destino || null,
@@ -93,14 +106,25 @@ function _retiro24hResultadoPersona(usuario, hit){
     horasRestantes: Math.max(0, Math.ceil((proximo.getTime() - Date.now()) / 3600000)),
     monto: h.monto, fecha: h.created_at, proximoRetiro: proximo.toISOString(), billetera_nombre: h.billetera_nombre || null,
     // Es el texto que le llega al jugador si se rechaza (va después de "Tu solicitud de retiro fue rechazada:").
-    mensaje: 'Retiro 24 hs: ya se hizo un retiro desde el usuario ' + h.usuario + ' ' + _bl24Dia(fecha) + ' a las ' + _bl24Hora(fecha)
-      + ', ' + como + '. Podés volver a pedir ' + _bl24Dia(proximo) + ' a las ' + _bl24Hora(proximo) + '.'
+    mensaje: 'Retiro cada 24 hs: ' + _bl24Dia(fecha) + ' a las ' + _bl24Hora(fecha) + ' ya se pagó un retiro ' + aQuien + '.'
+      + ' Se puede retirar una vez cada 24 horas por persona, aunque sea desde otro usuario.'
+      + ' Podés volver a pedir ' + _bl24Dia(proximo) + ' a las ' + _bl24Hora(proximo) + '.'
   };
 }
 // Las segundas cuentas, fuera de las 24 h (Juan, 19/11: "NODO debe notificar cuáles son las segundas cuentas"):
 // qué OTROS usuarios cobraron en los últimos 60 días a esta cuenta o a nombre de este titular, y cuántas veces.
 // Para mostrar en el detalle del retiro; no frena nada. → { cuenta:[{usuario,oficina,veces}], titular:[…] } o null.
 async function nodoOtrasCuentasDeCobro(destino, titular, usuario){
+  // Primero el cruce del servidor (todo el historial, con índices). Si no contesta, la búsqueda de 60 días.
+  if(typeof window.nodoCobroCruce === 'function'){
+    const d = await window.nodoCobroCruce(usuario, destino, '', titular);
+    if(d){
+      const de = function(tipo){ return (d.casos || []).filter(function(c){ return c.tipo === tipo; })
+        .map(function(c){ return { usuario: c.otro, oficina: c.oficina || '', veces: Number(c.veces) || 0,
+                                   revisado: c.revisado || null }; }); };
+      return { cuenta: de('CUENTA'), titular: de('TITULAR'), parecido: de('PARECIDO'), todo: true };
+    }
+  }
   if(typeof supabaseClient === 'undefined') return null;
   const dn = _bl24Destino(destino), tn = _bl24Norm(titular), pat = _bl24PatronTitular(titular), uN = normalizar(usuario);
   const desde = new Date(Date.now() - 60 * 86400000).toISOString();
@@ -132,11 +156,14 @@ function nodoOtrasCuentasHtml(r){
   const lista = function(xs){ return xs.slice(0, 6).map(function(x){ return escapeHtml(x.usuario) + (x.oficina ? ' (' + escapeHtml(x.oficina) + ')' : '') + ' ×' + x.veces; }).join(' · ') + (xs.length > 6 ? ' · y ' + (xs.length - 6) + ' más' : ''); };
   const nombresCuenta = {}; r.cuenta.forEach(function(x){ nombresCuenta[normalizar(x.usuario)] = 1; });
   const soloTitular = r.titular.filter(function(x){ return !nombresCuenta[normalizar(x.usuario)]; });
-  if(!r.cuenta.length && !soloTitular.length) return '<div style="margin-top:5px;font-size:11px;color:#8b949e">Ningún otro usuario cobró a esta cuenta ni a este titular en 60 días.</div>';
+  const parecido = (r.parecido || []).filter(function(x){ return !nombresCuenta[normalizar(x.usuario)]; });
+  const periodo = r.todo ? '' : ' en 60 días';
+  if(!r.cuenta.length && !soloTitular.length && !parecido.length) return '<div style="margin-top:5px;font-size:11px;color:#8b949e">Ningún otro usuario cobró a esta cuenta ni a este titular' + periodo + '.</div>';
   return '<div style="margin-top:6px;padding:7px 10px;border-radius:8px;background:rgba(168,85,247,.12);border:1px solid rgba(168,85,247,.5);color:#e9d5ff;font-size:12px;font-weight:700">'
-    + '👥 Posibles segundas cuentas (60 días)'
+    + '👥 Posibles segundas cuentas' + (r.todo ? '' : ' (60 días)')
     + (r.cuenta.length ? '<br><span style="font-weight:600">Cobraron a esta misma cuenta: ' + lista(r.cuenta) + '</span>' : '')
     + (soloTitular.length ? '<br><span style="font-weight:600">Cobraron a nombre del mismo titular: ' + lista(soloTitular) + '</span>' : '')
+    + (parecido.length ? '<br><span style="font-weight:600">Con un nombre parecido: ' + lista(parecido) + '</span>' : '')
     + '</div>';
 }
 window.nodoOtrasCuentasHtml = nodoOtrasCuentasHtml;
@@ -304,7 +331,8 @@ function confirmarRetiroDuplicado(check) {
           + 'Si revisaste el caso y corresponde pagarle, sacalo de la blacklist: queda destrabado también en el Portal.</p>'
         : '<p style="color:#c0cad8;font-size:13px">Podés proceder si verificaste el caso del usuario.</p>');
 
-    abrirModal('⚠️ Retiro en 24hs', body, null, check.origen === 'BLACKLIST' ? 'Sacarlo de la blacklist y seguir' : 'Proceder igualmente');
+    abrirModal('⚠️ Retiro en 24hs', body, null, check.origen === 'BLACKLIST' ? 'Sacarlo de la blacklist y seguir'
+      : persona ? 'Pagar igual · escribir el motivo' : 'Proceder igualmente');
 
     var saveBtn   = document.getElementById('modalSaveBtn');
     var cancelBtn = document.querySelector('#modalOverlay .btn-gray');
@@ -334,6 +362,26 @@ function confirmarRetiroDuplicado(check) {
         saveBtn.disabled = false;
         if(!ok){ try{ toast('No se pudo sacar de la blacklist. No se siguió con el retiro: probá de nuevo.', 'red'); }catch(_e){} return; }
         try{ toast('Sacado de la blacklist: ya puede retirar.', 'green'); }catch(_e){}
+      }
+      // La misma persona desde otro usuario (Juan, 17/12): se puede pagar igual, pero con motivo; sin motivo
+      // queda como alerta máxima para la encargada. Queda anotado en el servidor (servidor/cobro-cruce.sql).
+      if(persona && check.otroUsuario && typeof window.nodoPedirTexto === 'function'){
+        if(saveBtn.disabled) return;
+        const motivo = await window.nodoPedirTexto({
+          titulo: 'Pagar igual a ' + String(check.usuario || ''),
+          texto: '¿Por qué se paga igual? Queda anotado. Si lo dejás vacío, queda como alerta máxima para la encargada.',
+          confirmar: 'Pagar igual'
+        });
+        if(motivo === null) return;
+        if(typeof window.nodoCobroAnotar === 'function'){
+          saveBtn.disabled = true;
+          const r = await window.nodoCobroAnotar(check.usuario, [{ tipo: '24H', otro: check.otroUsuario, cuenta: check.destino || null }],
+                                                 'PAGADO', motivo, { monto: check.montoNuevo });
+          saveBtn.disabled = false;
+          // Nunca bloqueo absoluto: si no se pudo anotar, se sigue igual y se avisa.
+          if(!r){ try{ toast('No se pudo anotar el motivo en el servidor. El retiro sigue.', 'yellow'); }catch(_e){} }
+          else if(r.alerta){ try{ toast('Se paga igual sin motivo: queda como alerta máxima para la encargada.', 'yellow'); }catch(_e){} }
+        }
       }
       limpiarHandlers();
       cerrarModal();

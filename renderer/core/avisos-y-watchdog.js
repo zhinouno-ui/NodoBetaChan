@@ -1,6 +1,7 @@
 function verificarSolicitudes(silencioso=false){
   // Excluir SOPORTE: van al badge de Chat, no al de Solicitudes
-  const pendientes=solicitudes.filter(s=>esPendiente(s) && String(s.TIPO||s.TIPO_SOLICITUD||"").toUpperCase()!=="SOPORTE");
+  // Lo que está esperando al jugador ("No la veo") tampoco: cuando vuelve a la lista, suena como una nueva.
+  const pendientes=solicitudes.filter(s=>esPendiente(s) && String(s.TIPO||s.TIPO_SOLICITUD||"").toUpperCase()!=="SOPORTE" && !(window.nodoEsperaDe && (window.nodoEsperaDe(s)||{}).esperando));
   const ids=new Set(pendientes.map(s=>String(s.ID||s.SOLICITUD_ID||"")).filter(Boolean));
   const badge=document.getElementById("badgeSolicitudes");
   // El número del menú cuenta lo que nadie tomó, igual que la lista de Inicio. El aviso de "nueva
@@ -127,8 +128,10 @@ const _NODO_TONOS = {
     gain.gain.value = vol * 0.25;
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.start();
-    setTimeout(function(){ try{ osc.stop(); }catch(_e){} }, 220);
+    // El corte lo lleva el reloj del audio. Con un setTimeout, si la pantalla se trababa el pip seguía sonando
+    // hasta que se destrabara (P4, 26/12).
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.22);
   }
 };
 

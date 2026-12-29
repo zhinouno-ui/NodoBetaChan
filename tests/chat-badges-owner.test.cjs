@@ -86,6 +86,7 @@ function harness(tickets = []) {
     lastChatUnread: 0
   };
   sb.window = sb; sb.globalThis = sb; sb.self = sb;
+  require('./helpers/cuadro-chat.cjs')(sb);
   vm.createContext(sb);
   function load(file) { new vm.Script(fs.readFileSync(path.join(ROOT, file), 'utf8'), { filename: file }).runInContext(sb); }
   function loadOwner() { load('renderer/chat/metrics.js'); load('renderer/chat/chat-no-leidos.js'); }
@@ -344,15 +345,18 @@ test('el chat y su solicitud puente son una sola conversación en la lista',()=>
   const h=harness();
   h.sb.pcOperativa='DEMO';
   h.sb.V154P={solicitudes:[{ID:77,TIPO:'SOPORTE',ESTADO:'EN_REVISION',USUARIO:'demo',FECHA_CREACION:at(1),metadata:{puente_chat:true}}]};
-  const beta={id:'BETA_5',usuario:'demo',items:[],thread:[],fecha:at(2),mensaje:'hola',solicitudId:'77',_beta:true,_canalNuevo:true,_chatId:'CHAT_X',_betaPc:'DEMO'};
-  const otro={...beta,id:'BETA_6',_chatId:'CHAT_Y',solicitudId:'78'};
+  const beta={id:'BETA_5',usuario:'demo',items:[],thread:[],fecha:at(2),mensaje:'hola',solicitudId:'77',_beta:true,_canalNuevo:true,_chatId:'CHAT_X',_sesionId:5,_betaPc:'DEMO'};
+  const otro={...beta,id:'BETA_6',_chatId:'CHAT_Y',_sesionId:6,solicitudId:'78'};
   h.sb._chatCanalNuevo={tickets:()=>[beta,otro],crudas:()=>[],paginaMensajes:()=>null};
   h.load('renderer/chat/message-model.js');h.load('renderer/chat/chat-hilos.js');
   const lista=h.sb.ticketsAgrupados().filter(x=>x.usuario==='demo');
-  assert.equal(lista.length,2,'una por chat: el puente se junta con el suyo y el otro chat sigue aparte');
-  const unido=lista.find(x=>x._chatId==='CHAT_X');
+  // 17/12 · Juan: "el chat permanece igual" (el mismo jugador dos veces). Una fila por jugador: el puente se junta
+  // con su chat, y el otro chat del mismo jugador va en la misma fila. Se le escribe al más nuevo.
+  assert.equal(lista.length,1,'una conversación por jugador');
+  const unido=lista[0];
   assert.equal(unido._legacyOwner,true);assert.equal(unido.items.length,1);
-  assert.equal(lista.find(x=>x._chatId==='CHAT_Y').items.length,0);
+  assert.equal(unido._chatId,'CHAT_Y','se le escribe a la conversación más nueva');
+  assert.deepEqual([...unido._chatIds].sort(),['CHAT_X','CHAT_Y']);
 });
 
 test('si ya salió el aviso de validación, la tarjeta coteja lo validado y no lo que escribió mal el jugador',()=>{

@@ -317,8 +317,11 @@ async function _nexoProcesarPedidos(){
 window._nexoProcesarPedidos = _nexoProcesarPedidos;
 
 let _nexoSyncing=false; window._nexoLastOk=0;
-async function nexoSync(verbose){
+async function nexoSync(verbose, forzado){
   if(!window.nexoFile || !window.nexoFile.write || _nexoSyncing) return; // sin bridge (no desktop) → nada
+  // Donde NEXO es la ventana de NODO, el NEXO viejo no se alimenta más: eran 8.000 movimientos cada 15 minutos para un
+  // programa que nadie abría (medido el 23/12). A mano, desde la consola, se puede igual: nexo('sync').
+  if(!forzado && typeof window.nodoNexo === 'function' && window.nodoNexo()) return;
   _nexoSyncing=true;
   try{
     if(typeof window.nexoFile.estado === 'function'){
@@ -356,7 +359,7 @@ let _nexoTimer=null;
 window._nexoTrigger = function(){ try{ clearTimeout(_nexoTimer); _nexoTimer=setTimeout(function(){ nexoSync(false); }, 6000); }catch(_e){} };
 // Comando de consola:  nexo() = estado  ·  nexo('sync') = forzar envío ahora.
 window.nexo = async function(cmd){
-  if(cmd==='sync' || cmd==='forzar'){ return nexoSync(true); }
+  if(cmd==='sync' || cmd==='forzar'){ return nexoSync(true, true); }
   try{
     const st = window.nexoFile ? await window.nexoFile.estado() : null;
     if(!st){ console.log('%c[nexo]','color:#22c55e','sin bridge (¿app de escritorio?)'); return; }

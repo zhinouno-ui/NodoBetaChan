@@ -1781,7 +1781,7 @@ test('clave · el aviso va al chat del portal, no a la tabla vieja', async () =>
   assert.equal(r.ok, true);
   assert.equal(visto.u, 'pruebaxx');
   const core = fs.readFileSync(path.join(RAIZ, 'renderer', 'core', 'automatizaciones.js'), 'utf8');
-  assert.equal(core.split('await _avisarClaveAlJugador(usuario,').length - 1, 3, 'los tres resultados de la clave');
+  assert.equal(core.split('await _avisarClaveAlJugador(usuario,').length - 1, 4, 'los tres resultados cuando la pide él, y cuando la cambia el operador');
 });
 
 test('parcial · el pago viaja con desde qué billetera salió, y con la base vieja no se pierde', async () => {
@@ -1911,9 +1911,9 @@ test('modales y watchdog · conserva candados y un único arranque sin polling p
 });
 
 // ── D-94 · la sesión muerta se cierra y se vuelve a entrar ──────────────────────────────────
-test('Drex · una sesión muerta se cierra por /logout, no se recarga', () => {
+test('Drex · una sesión muerta lleva a la pantalla de ingreso, no se recarga', () => {
   const src = fs.readFileSync(path.join(RAIZ, 'agent-preload.js'), 'utf8');
-  assert.match(src, /const LOGOUT_URL = 'https:\/\/bo\.casinodrex\.com\/logout';/);
+  assert.match(src, /const LOGOUT_URL = 'https:\/\/bo\.casinodrex\.com\/login';/);
   assert.match(src, /window\.location\.assign\(LOGOUT_URL\)/, 'el link "Salir" del menú de Agentes');
   const cerrar = src.slice(src.indexOf('async function cerrarModalSesionInvalida')).slice(0, 1600);
   // El cartel se cierra con SU botón: dice "redireccionamos al login" y Drex lo hace solo. Navegar

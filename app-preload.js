@@ -12,6 +12,8 @@ const ALLOWED_AUTOMATION_METHODS = new Set([
   'iniciarSesion',
   'recuperarFlujo',
   'abortarOperacion',
+  // Corta una lectura de fondo (fichas, movimientos) cuando entra una operación.
+  'soltarLectura',
   // WhatsApp de Personalizar página: lectura y guardado explícito del número en AdminOnline.
   'leerWhatsappOficina',
   'guardarWhatsappOficina',
@@ -45,7 +47,22 @@ contextBridge.exposeInMainWorld('ctrlElectron', {
   proxyApply: (pcCodigo) => ipcRenderer.invoke('proxy:apply', { pcCodigo }),
   // Celulares de la oficina: el panel sólo sabe si mostrar el botón; el enlace queda en main.
   celularesEstado: (pcCodigo) => ipcRenderer.invoke('celulares:estado', { pcCodigo }),
-  celularesAbrir:  (pcCodigo) => ipcRenderer.invoke('celulares:abrir', { pcCodigo }),
+  // billeteras: los nombres de las de la oficina, para reconocer sus celulares si no hay enlace guardado.
+  celularesAbrir:  (pcCodigo, billeteras) => ipcRenderer.invoke('celulares:abrir', { pcCodigo, billeteras }),
+  celularesUsarEncontrados: (pcCodigo) => ipcRenderer.invoke('celulares:usar-encontrados', { pcCodigo }),
+  celularesGuardarEnlace: (pcCodigo, enlace) => ipcRenderer.invoke('celulares:guardar-enlace', { pcCodigo, enlace }),
+  celularesOlvidar: (pcCodigo) => ipcRenderer.invoke('celulares:olvidar', { pcCodigo }),
+  // Abre en el celular de la oficina la billetera de un retiro/carga o el WhatsApp de una línea (Juan, 21/12).
+  celularesAbrirEn: (pcCodigo, objetivo, extra) => ipcRenderer.invoke('celulares:abrir-en', { pcCodigo, objetivo, serial: extra && extra.serial, elegir: !!(extra && extra.elegir), billeteras: extra && extra.billeteras }),
+  // NEXO, el apartado de revisión en su propia ventana (main/nexo-ventana.js).
+  nexoEstado:     (datos) => ipcRenderer.invoke('nexo-ventana:estado', datos),
+  nexoAbrir:      (datos) => ipcRenderer.invoke('nexo-ventana:abrir', datos),
+  nexoActualizar: (datos) => ipcRenderer.invoke('nexo-ventana:actualizar', datos),
+  onNexoIr: (cb) => { if (typeof cb === 'function') ipcRenderer.on('nexo-ventana:ir', (_e, d) => { try { cb(d || {}); } catch (_) {} }); },
+  onCelularesServidorCaido: (cb) => {
+    if (typeof cb !== 'function') return;
+    ipcRenderer.on('celulares:servidor-caido', (_e, datos) => { try { cb(datos || {}); } catch (_) {} });
+  },
   // Switch de backend de Agentes (casinodrex ⇄ bet300). El proxy no se toca (misma partición).
   getAgentBackend: () => ipcRenderer.invoke('agent:get-backend'),
   setAgentBackend: (backend) => ipcRenderer.invoke('agent:set-backend', { backend }),

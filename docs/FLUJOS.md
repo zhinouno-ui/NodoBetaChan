@@ -40,7 +40,7 @@ transferís" está mal.
 
 **Qué ve y decide el operador**
 - **Tarjeta en el chat** (`renderer/chat/chat-solicitud-preview.js`). El semáforo mira:
-  - mismo monto ya procesado en 12 h;
+  - otra carga igual ya acreditada (ver "Carga repetida", más abajo);
   - comprobante programado, monto distinto o imagen que no es comprobante (lectura con IA);
   - comprobante viejo;
   - falta de comprobante.
@@ -61,11 +61,31 @@ transferís" está mal.
 El jugador se entera por la pantalla Estado ("¡Carga acreditada! Ya podés jugar."). No hay mensaje por
 chat.
 
+**La cola** (26/12, `renderer/core/agentes-cola-y-sesion.js`). Aceptar no espera a que termine la anterior: cada
+carga aceptada entra a la cola y se van cargando de a una en Agentes. Lo que atrasaba no era la carga:
+- leer las fichas del agente se va a otra pantalla (AdminOnline, BET300). Ahora se corta apenas entra una
+  operación (`soltarLectura`) y se vuelve a leer cuando la cola queda vacía;
+- el bono de primer ingreso se anota después: nunca atrasa la carga.
+
+**Carga repetida** (26/12, `renderer/chat/chat-solicitud-preview.js`). Es una señal sólo si la otra igual se acreditó
+hasta 10 minutos antes de este pedido, después de que entró, o si es de este mismo pedido: ahí el aviso es amarillo y
+el botón dice "acreditar igual". Más vieja, hasta 12 h, es un dato ("puede ser la misma transferencia: fijate la hora
+en la billetera") y no cambia nada más. Nunca traba. Medido en 7 oficinas y 14 días: con otra igual de hace 2 minutos
+o menos se rechaza el 44 %; hasta 5, el 8 %; hasta 10, el 4 %; de ahí en adelante, lo mismo que cualquiera. En P4 una
+de cada tres cargas tiene otra igual en las 12 h anteriores.
+
+**La foto y el texto del chat son de cada conversación** (26/12, `renderer/chat/cuadro-respuesta.js`). Al pasar a otro
+chat, el texto a medio escribir queda guardado con el suyo y la foto sin mandar se suelta, con aviso. Pegar es un solo
+camino. Antes la foto vivía suelta en la página: la segunda subida terminaba tarde y salía con el próximo mensaje, al
+jugador que fuera (8 veces entre el 3 y el 26/12).
+
 **Rechazar** (`renderer/portal/rejections.js`)
 - Motivos rápidos de carga: no llegó la transferencia, el comprobante no coincide, comprobante repetido,
   titular que no coincide.
 - Se puede bloquear el titular.
-- Al jugador le llega "❌ Tu solicitud fue rechazada. 📝 Motivo: …" y lo ve en el Portal.
+- Al jugador le llega "❌ No pudimos acreditar tu carga de $X." (o "pagar tu retiro") y el motivo, y lo ve en el Portal.
+  El Portal reconoce el motivo por cómo empieza (`casoDe`) y ofrece cómo seguir: mandar el comprobante, corregir la
+  cuenta, decir que en el juego tiene otro usuario. Si no lo reconoce, muestra lo que escribió el cajero.
 - **"✅ Ya se la cargué"** (sólo cargas): si ya tenía las fichas cargadas por otro lado, se cierra como
   ACREDITADA y no como rechazo.
 
@@ -74,7 +94,7 @@ chat.
   barra fija hasta que se vuelve a entrar, y esa barra corre el panel hacia abajo, no lo tapa.
 - **Titular copiado de nuestra cuenta, sin letras o su propio usuario:** rechazo automático con
   interruptor.
-- **Comprobante repetido:** sólo existe la alerta de "mismo monto en 12 h". El freno de 5 minutos del
+- **Comprobante repetido:** sólo existe el aviso de carga repetida, que mira monto y hora. El freno de 5 minutos del
   servidor apunta a una tabla que ya no se usa (sigue abierto, ver `DESCONEXIONES.md`).
 - **El comprobante enviado por el chat no queda atado a su solicitud:** pendiente.
 
@@ -122,14 +142,62 @@ chat.
   - Si no coincide, le queda un intento más. Si tampoco coincide, se rechaza sin descontar fichas y el
     jugador recibe el aviso.
 
+**El orden real de un retiro (Juan, 22/12).**
+1. La billetera viene preseleccionada.
+2. El operador copia la cuenta con el botón "Copiar CBU". Nunca se copia sola: así se asegura de haberla
+   copiado.
+3. Transfiere. Si MP 1 rechaza el envío, transfiere desde otra billetera.
+4. Toca la billetera de la que salió la plata. Ese toque saca las fichas en Agentes y anota todo.
+
+Las fichas se sacan **después** de pagar porque la billetera puede rechazar el envío: así queda anotada la
+billetera de la que salió la plata. Que el jugador se juegue las fichas mientras tanto es un riesgo
+aceptado a propósito. Sacarlas al abrir, o sacarle todo lo que tenga, trae más problemas: a NODO las fichas
+no se le actualizan igual que al jugador, Agentes cancela por "fichas insuficientes" y recién ahí muestra
+el saldo real. No está hecho y no hay que hacerlo.
+
+**Cartel nuevo de Aprobar (22/12)** (`renderer/portal/cartel-aprobar.js`). Es el diseño del artefacto
+"Carteles de aprobar carga y retiro". El cartel de siempre queda a un toque: abajo "Ver el cartel
+anterior", y en el anterior "✨ Probar el nuevo". La elección queda en esa PC
+(`localStorage nodo_cartel_aprobar`).
+- **Retiro.** Arriba, la cuenta con "Copiar CBU" (la cuenta es el ancla) y con quién más cobró. Después las
+  fichas, la cuenta y las 24 h, revisadas al abrir. Abajo, "Ya transferí con": cada billetera es el botón.
+  - La que alcanza paga todo, por la cola de Aprobar de siempre.
+  - La que no alcanza dice cuánto queda pendiente y paga lo que tiene: es el parcial, sin otra ventana.
+    Va por el motor del Parcial sin su ventana (`nodoRetiroPagarCon`, en `withdrawals-view.js`).
+  - "+ Repartir entre varias": casillas y un monto por billetera.
+  - Si la cuenta cobró con otro usuario: barras de cuándo cobró cada uno, las notas de esa cuenta y una
+    nota nueva, que se guarda con el botón que se toque (pagar igual o rechazar). Servidor:
+    `servidor/cobro-cuenta-linea.sql`.
+  - Sin billeteras si las fichas no alcanzan, o si ya cobró en 24 h y no se decidió ("Ver y decidir").
+    Mientras se leen las fichas, están apagadas.
+  - El foco va a "Copiar CBU", nunca a una billetera: un Enter no puede pagar antes de transferir.
+- **Carga.** La plata ya entró: un toque en la billetera donde entró. Avisos: repetida, la foto dice otro
+  monto, vio una billetera anterior, sin comprobante ("Pedirle el comprobante por el chat" si su chat está
+  abierto) y bono de primer ingreso. Con un aviso, Enter no acredita.
+- **Tarjeta del chat.** Lo mismo, más chico. Con todo revisado se paga desde el chat; si no, "Abrir".
+
 **Aprobar** (`renderer/portal/operation-execution.js`, `withdrawals-execution.js`)
-1. Aviso si ya cobró en las últimas 24 horas. El operador puede seguir igual.
+0. **Cruce de la cuenta de cobro (17/12).** Antes de tocar nada, NODO pregunta al servidor si la cuenta de
+   este retiro ya cobró en otro usuario, si el mismo titular (las mismas palabras en cualquier orden) cobró
+   en otro usuario a otra cuenta, o si hay un titular casi igual. Si hay algo sin revisar, se pausa con
+   "Revisá la cuenta de cobro antes de pagar":
+   - 🔴 cuenta de otro usuario → "Rechazar el retiro" o "Pagar igual · escribir el motivo";
+   - 🟣 mismo titular / 🟠 nombre parecido → "Es la misma persona" (pasa a rojo) o "Es otra persona";
+   - "Pagar igual" sin motivo queda como **alerta máxima**; lo pagado igual y "otra persona" no se vuelven
+     a preguntar. Al jugador no se le nombra el otro usuario.
+   - Si el servidor no contesta: "No pude revisar la cuenta de cobro ahora. Podés seguir."
+   Reglas de Juan: un usuario por persona, sin excepciones; nunca bloqueo absoluto. Servidor:
+   `servidor/cobro-cruce.sql`; pantalla: `renderer/portal/cobro-cruce.js`. En Jugadores, cada perfil trae
+   "🏦 Cuentas de cobro y otros usuarios", y el buscador encuentra por alias/CBU/CVU entero.
+1. Aviso si ya cobró en las últimas 24 horas — **por persona**: también si la misma cuenta o el mismo
+   titular cobró desde otro usuario. Si es la misma persona, "Pagar igual" pide el motivo.
 2. Si las fichas no alcanzan, queda ERROR_OPERATIVO.
 3. En Agentes se le **descuentan las fichas**, baja la billetera, y la solicitud queda PAGADA con la hora.
 4. Al jugador le llega "✅ Tu retiro de $X fue transferido a las HH hs.".
 
-La transferencia bancaria la hace el operador a mano. El código no la hace ni la verifica, y no está
-claro en qué momento exacto la hace.
+La transferencia bancaria la hace el operador a mano, entre "Copiar CBU" y el toque en la billetera (el
+orden de arriba). El código no la hace ni la verifica. Desde el 21/12, en NODO de escritorio, "📱 Abrir billetera y copiar el alias"
+(ventana Aprobar) copia la cuenta de cobro y abre la billetera de pago en su celular (`docs/CELULARES.md`).
 
 **Parcial:** se paga por partes. Queda EN_PROCESO hasta completar, y al jugador le llega "💸 Te
 transferimos $X… restan $Y" o "✅ Completamos tu retiro".
@@ -138,6 +206,8 @@ transferimos $X… restan $Y" o "✅ Completamos tu retiro".
 - Motivos rápidos de retiro: las fichas no alcanzan, el titular de la cuenta donde cobra no coincide, la
   cuenta de cobro no es válida, problema general.
 - **No existe "Ya se la cargué"** en un retiro.
+- Si la base no contesta, NODO dice "No se pudo rechazar" y al jugador no le llega nada. Antes decía
+  "Solicitud rechazada" igual, el jugador recibía el aviso y el pedido seguía abierto (22/12).
 - En el Portal, después de un retiro rechazado el botón es "Nuevo retiro", no "Nueva carga".
 - Un retiro rechazado libera el límite de 24 horas.
 
@@ -206,6 +276,22 @@ Encontrados el 9/11. Están corregidos salvo los que dicen "abierto".
   si lo escribió con rótulo; si no, lo dice ("no lo escribió") y coteja por teléfono.
 - El operador valida con "Validar y vincular"; al jugador le aparece el botón para entrar.
 - Cómo probarlo de punta a punta: `docs/PRUEBA_PORTAL_NODO.md`.
+
+## NEXO, el apartado de revisión (26/12)
+
+Es otra ventana (`main/nexo-ventana.js` + `nexo-ventana-pagina.js`). No se abre sola ni queda encima. Se prende por oficina en `nexo_oficinas` (`nexo` = ventana y preguntas del cartel; `espera` = "No la veo" le pregunta al jugador). La página no tiene la clave: pide y el proceso principal agrega clave, oficina y operador, sólo para las funciones de su lista. Servidor: `servidor/nexo-apartado.sql` y su vuelta atrás.
+
+**Jugadores.** Primero los que más cargan. Un mensaje y hasta 3 vueltas (3, 7 y 15 días). Se anota antes de abrir WhatsApp: el servidor revisa si ya cargó o si otro le escribió; si WhatsApp no abre, se borra lo anotado. "Los de antes" y "Nunca cargaron" salen de `rescate_candidatos` y no entran en "Todos". Comparte `reconexion_contactos` con Recuperación, así no se le escribe por los dos lados.
+
+**"No la veo" en una carga.** A los 2 minutos el botón se pone amarillo. Primero nombra la otra billetera donde suele cargar. "No está" → `metadata.espera` en el pedido (el estado NO cambia: un NODO viejo lo sigue viendo abierto) y sale de la lista. Vuelve, primero en la lista, si el jugador toca "Ya la hice" o a los 5 minutos. "Todavía no la hice" le da 10 minutos, una sola vez. Se le pregunta dos veces como mucho; a la tercera se decide. Con `espera` apagada, muestra los motivos de rechazo de siempre.
+
+**Cuenta de cobro.** Al copiar el CBU pregunta si la billetera muestra ese nombre. Son dos validaciones y nunca frena el pago. En los retiros puede ser el mismo operador; en NEXO, no.
+
+**Las cargas y los retiros, en un archivo por mes** (`main/nexo-archivo.js`). `nexo-datos/<oficina>/2026-12.csv`: un renglón por movimiento, se abre con Excel. Cada movimiento se baja una sola vez; después se pide sólo lo nuevo y un mes terminado no se vuelve a pedir. Los números (jugadores, turnos, medias, meses) se hacen en la PC con ese archivo. El servidor guarda sólo lo que comparten los turnos: contactos, notas, confirmaciones, tandas. El día va de 6 a 6.
+
+**Equipo.** Qué hizo cada turno, qué se salteó y por qué, y lo que hay que mirar. Todo número se puede tocar y muestra de dónde sale. "Ya lo vi" saca el renglón y queda anotado quién lo vio; vuelve sólo si después pasa algo nuevo en ese caso.
+
+**Verlo con un caso de cada uno.** En una oficina recién prendida casi todo está vacío. Para revisar un cambio, armarlo contra una base local con datos inventados (PGlite, que corre los mismos archivos de `servidor/`) y la misma ventana. Nunca con datos de una oficina real.
 
 ## Antes de tocar una pantalla de operaciones
 
@@ -296,3 +382,30 @@ Cada 30 minutos y al apretar 🔄 Recargar en el historial, NODO recorre esas li
   avisa si en Agentes no aparece.
 Lo anotado hace menos de 5 minutos se deja para la próxima pasada (NODO puede estar escribiendo su fila).
 Código: renderer/core/cotejo-chunior.js.
+
+## Qué ve el jugador y avisos fijos (26/12 y 29/12, sólo P1)
+
+Un renglón adentro del chat, de la ficha del jugador y de Ver (nunca flotando). Dice, en este orden:
+- **si tiene el Portal abierto**, qué pantalla mira, su pedido y la cuenta que le figura;
+- **si no, lo que se sabe de él**: qué tiene sin resolver y lo último que hizo. Sale de sus pedidos, sus mensajes y los enlaces con
+  los que entró (`_nexo_jugador_hechos`), no de que su Portal lo cuente. Antes decía "Todavía no entró al portal nuevo" para todos
+  porque el Portal nuevo no está publicado (Juan, 29/12: "no está enganchado a nada");
+- **si no está validado, nada**: no hay a quién avisarle.
+
+**Avisarle** abre los mensajes. Arriba dice a quién le llegan: "Esto le aparece a X, arriba de todo en su portal, hasta que lo
+resuelva". Se ofrecen según lo que tiene abierto: los de la transferencia sólo con una carga abierta, caída en el día o si escribió
+hoy; el del retiro sólo con un retiro abierto. Hasta tres avisos, vencen a las 48 h, se cierran solos cuando lo que pedían ya pasó y
+se releen en Estado durante 7 días. Reemplaza a pedir una captura.
+
+**🔑 Cambiarle la clave** no es un mensaje: la cambia en Agentes y le manda la nueva por el chat. Es el mismo camino en la ficha, en el
+chat y en Avisarle (`_cambiarClaveYAvisar`). Si el chat no sale, el aviso es naranja y lo dice: la clave ya cambió y hay que dársela.
+En el Portal, el jugador ve cuándo fue el último cambio (se guarda en su teléfono, nunca la clave) y puede pedir otro.
+
+Servidor: `servidor/nexo-avisos.sql` (`nexo_oficinas.avisos`). Código: `renderer/core/avisos-jugador.js` y el bloque de avisos del `Portal`.
+
+### Drex: movimientos y saldo del agente (26/12)
+
+Reporte de carga y descarga (`/agents/activity`). La pestaña "Mi crédito" trae el saldo en fichas; "Movimientos de crédito", las cargas del mes.
+Sin filas hay tres respuestas y no se mezclan: el cartel exacto "No se encontraron resultados" = **no hay cargas registradas**; la página de
+bloqueo = el casino frena la conexión; cualquier otra cosa = **desconocido**, y se muestra lo que decía la página. Un caso sólo se da por conocido
+después de verlo.

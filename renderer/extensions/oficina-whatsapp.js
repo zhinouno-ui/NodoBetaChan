@@ -144,6 +144,10 @@
       BACKOFFICE_ERROR = "No está abierta la ventana de " + _nombreBackoffice() + ".";
       return null;
     }
+    // De fondo espera a que Agentes lleve un rato quieto: ir a Personalizar página y volver son varios segundos, y la
+    // carga que entra en el medio los espera (26/12). Mientras tanto vale la última lectura.
+    if(!forzar && BACKOFFICE_VERIFICADO && Date.now() - BACKOFFICE_AT < 60 * 60000
+       && typeof window.nodoAgentesEnCalma === "function" && !window.nodoAgentesEnCalma(25000)) return BACKOFFICE;
     if(_colaOcupada() && !forzar){
       BACKOFFICE_VERIFICADO = false;
       BACKOFFICE_ERROR = "La lectura espera a que termine la operación en curso.";

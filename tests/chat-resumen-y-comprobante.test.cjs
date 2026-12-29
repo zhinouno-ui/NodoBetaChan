@@ -18,7 +18,7 @@ test('el pedido a una persona del asistente se lee como ficha: tema, última car
   ]);
   assert.equal(Message.resumenAsistente({ origen: 'USUARIO', mensaje: 'Hola, no me llega la carga' }), null);
   const hilos = fs.readFileSync(path.join(RAIZ, 'renderer', 'chat', 'chat-hilos.js'), 'utf8');
-  assert.match(hilos, /\$\{fichaResumenAsistente\(m\)\|\|E\(NodoChatMessage\.visibleText\(m\)\)/);
+  assert.match(hilos, /\$\{fichaResumenAsistente\(m,m===pedidoFinal\?fresh:null\)\|\|E\(NodoChatMessage\.visibleText\(m\)\)/);
 });
 
 test('el comprobante que el jugador manda por el chat del canal nuevo cuenta para la carga (por el número de pedido)', () => {

@@ -199,6 +199,7 @@
       usuario:  ['👤 usuario',  '#7cc4ff', 'El nombre de usuario contiene lo que buscaste'],
       telefono: ['📱 teléfono', '#a78bfa', 'Mismo teléfono (comparado por los últimos 10 dígitos)'],
       titular:  ['🧾 titular',  '#fbbf24', 'El titular de la cuenta contiene lo que buscaste'],
+      cuenta:   ['🏦 cuenta',   '#f472b6', 'Cobró retiros en esa cuenta (alias, CBU o CVU)'],
       otro:     ['· coincidencia', '#94a3b8', 'Coincide, pero no por usuario, teléfono ni titular'],
       // Sin búsqueda la pregunta es otra: no "por qué matcheó" sino "por qué lo tengo que
       // mirar a este". Estos motivos dicen qué hacer, no cómo se encontró.
@@ -217,7 +218,7 @@
     if(arr && arr.length){ const otro=document.getElementById("crmResultados"); if(otro) otro.innerHTML=""; }if(!arr.length){box.innerHTML=(window._crmCargado?`<div class="alert-box">No hay jugadores para esos filtros.</div>`:`<div class="alert-box" style="padding:16px;line-height:1.7"><b>Escribí en el buscador</b> para encontrar a cualquiera de los registrados — la búsqueda va al servidor, no hace falta cargar nada.<br><span class="small" style="color:#8b949e">Si necesitás la lista entera de la oficina, usá <b>📥 Cargar lista</b> arriba. Tarda unos segundos.</span></div>`);return}
   // De a 50: dibujar 2000 filas juntas, y encima en cada tecla, era lo que trababa la app.
   const _tope=window._crmTope||50, _hay=arr.length; arr=arr.slice(0,_tope);
-  let html=`<div class="crm-table-wrap"><table><thead><tr><th>Jugador</th><th>Score</th><th>Cargas</th><th>Retiros</th><th>Neto</th><th>Última</th><th>Turno</th><th>Billetera</th><th>Acciones</th></tr></thead><tbody>`;arr.forEach(j=>{const uEsc=String(j.usuario).replace(/'/g,"\\'");html+=`<tr class="crm-row" style="cursor:pointer" onclick="abrirPerfilJugador('${uEsc}')" title="Abrir perfil completo del jugador"><td><b>${j.usuario}</b> <span title="Push: ${j.push?'sí':'no'}" style="opacity:${j.push?1:.28}">🔔</span><span title="App instalada: ${j.app?'sí':'no'}" style="opacity:${j.app?1:.28}">📱</span><div class="small">${_motivoBadge(j.motivo)}${j.totalOps} ops · ${j.origenHabitual||'sin origen'}${j.telefono?' · 📱 '+j.telefono:''}${j.titular?' · 👤 '+j.titular:''}${j._wtkOnly?' <span style="color:#7dd3fc;font-weight:900">· WTK'+(j.pcCodigo?' '+j.pcCodigo:'')+'</span>':''}</div></td><td><span class="crm-score">${j.score}</span></td><td>${j.cargas}<div class="small">${fmtMoney(j.montoCargas)}</div></td><td>${j.retiros}<div class="small">${fmtMoney(j.montoRetiros)}</div></td><td><b style="color:${j.neto>=0?"#12b76a":"#f04438"}">${fmtMoney(j.neto)}</b></td><td>${j.diasUltCarga>=9999?"—":j.diasUltCarga+" días"}<div class="small">${j.ultimaCarga?new Date(j.ultimaCarga).toLocaleDateString("es-AR"):"sin carga"}</div></td><td>${j.turnoFrecuente}</td><td>${j.billeteraHabitual}</td><td onclick="event.stopPropagation()"><div class="crm-actions"><button class="mini-btn blue" onclick="crmCopiarPromo('${uEsc}')">📋 Promo</button><button class="mini-btn green" id="pushBtn_${j.usuario}" onclick="crmPushIndividual('${uEsc}')">📲 Push</button><button class="mini-btn blue" title="Escribirle por WhatsApp con el mensaje de recuperación" onclick="crmContactar('${uEsc}')">💬</button><button class="mini-btn yellow" title="Prevalidar: ver si ya tiene otra cuenta, si cobró el bono o si su CBU se repite" onclick="crmPrevalidarRapido('${uEsc}')">✅</button><button class="mini-btn gray" title="Perfil completo (CBUs, titulares, timeline)" onclick="abrirPerfilJugador('${uEsc}')">🌳</button></div></td></tr>`});html+=`</tbody></table></div>`;
+  let html=`<div class="crm-table-wrap"><table><thead><tr><th>Jugador</th><th>Score</th><th>Cargas</th><th>Retiros</th><th>Neto</th><th>Última</th><th>Turno</th><th>Billetera</th><th>Acciones</th></tr></thead><tbody>`;arr.forEach(j=>{const uEsc=String(j.usuario).replace(/'/g,"\\'");html+=`<tr class="crm-row" style="cursor:pointer" onclick="abrirPerfilJugador('${uEsc}')" title="Abrir perfil completo del jugador"><td><b>${j.usuario}</b> <span title="Push: ${j.push?'sí':'no'}" style="opacity:${j.push?1:.28}">🔔</span><span title="App instalada: ${j.app?'sí':'no'}" style="opacity:${j.app?1:.28}">📱</span><div class="small">${_motivoBadge(j.motivo)}${j.totalOps} ops · ${j.origenHabitual||'sin origen'}${j.telefono?' · 📱 '+j.telefono:''}${j.titular?' · 👤 '+j.titular:''}${j._wtkOnly?' <span style="color:#7dd3fc;font-weight:900">· WTK'+(j.pcCodigo?' '+j.pcCodigo:'')+'</span>':''}</div></td><td><span class="crm-score">${j.score}</span></td><td>${j.cargas}<div class="small">${fmtMoney(j.montoCargas)}</div></td><td>${j.retiros}<div class="small">${fmtMoney(j.montoRetiros)}</div></td><td><b style="color:${j.neto>=0?"#12b76a":"#f04438"}">${fmtMoney(j.neto)}</b></td><td>${j.diasUltCarga>=9999?"—":j.diasUltCarga+" días"}<div class="small">${j.ultimaCarga?new Date(j.ultimaCarga).toLocaleDateString("es-AR"):"sin carga"}</div></td><td>${j.turnoFrecuente}</td><td>${j.billeteraHabitual}</td><td onclick="event.stopPropagation()"><div class="crm-actions"><button class="mini-btn blue" onclick="crmCopiarPromo('${uEsc}')">📋 Promo</button><button class="mini-btn green" id="pushBtn_${j.usuario}" onclick="crmPushIndividual('${uEsc}')">📲 Push</button><button class="mini-btn blue" title="Escribirle por WhatsApp con el mensaje de recuperación" onclick="crmContactar('${uEsc}')">💬</button><button class="mini-btn yellow" title="Qué comparte con otros: teléfono, cuenta de cobro o bono" onclick="crmAntecedentes('${uEsc}')">✅</button><button class="mini-btn gray" title="Perfil completo (CBUs, titulares, timeline)" onclick="abrirPerfilJugador('${uEsc}')">🌳</button></div></td></tr>`});html+=`</tbody></table></div>`;
   if(_hay>arr.length) html+=`<div style="text-align:center;padding:10px">
       <button class="mini-btn gray" onclick="crmVerMas()">Ver 50 más · quedan ${_hay-arr.length}</button></div>`;
   box.innerHTML=html;const total=document.getElementById("crmTotalVisible");
@@ -292,7 +293,6 @@ window.crmBuscarDebounce=function(){
     // no son duplicados de teléfono, así que no aparecían en ninguna pestaña.
     + (Number(r.vinculo_sin_validar)>0
         ? t('sinval','🟡 Sin validar', r.vinculo_sin_validar, 'yellow') : '')
-    + t('pre','✅ Prevalidar', null, 'blue')
     + t('frios','😴 Dormidos', null, 'blue')
     + t('resc','🎯 Rescate', null, 'purple')
     // Pestañas que vienen de otro archivo (Ingresos y Revisiones, extensions/crm-ingresos.js):
@@ -313,7 +313,6 @@ window.crmBuscarDebounce=function(){
   // abierta, "Actualizar" pintaba la cola del turno debajo de la pestaña equivocada.
   function _rxPintarTab(){
     if(_rxPintoExtra()) return;
-    if(_RX.tab==='pre')   return _rxPintarPrevalidar();
     if(_RX.tab==='frios') return _rxPintarFrios();
     if(_RX.tab==='resc')  return _rxPintarRescate();
     _rxPintar();
@@ -824,78 +823,6 @@ window.crmBuscarDebounce=function(){
     }catch(e){ toast('No se pudo unificar: '+(e.message||''),'red'); }
   };
 
-  // ── Prevalidar, acá adentro ──────────────────────────────────────────────
-  // Es la misma consulta del botón Prevalidar, pero al lado de la cola: los operadores
-  // revisan caso por caso y necesitan las dos cosas juntas.
-  function _rxPintarPrevalidar(){
-    const b=_rxDestino(); if(!b) return;
-    b.innerHTML =
-      `<div class="card" style="max-width:760px">
-         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:10px">
-           <div style="flex:1;min-width:190px">
-             <div class="small" style="color:#8b949e;margin-bottom:3px">Teléfono</div>
-             <input id="rxPvTel" placeholder="2216437576" onkeydown="if(event.key==='Enter')crmRxPrevalidar()"
-                    style="width:100%;background:#0f141d;border:1px solid #21283a;border-radius:6px;
-                           padding:7px 9px;color:#e6edf3;font-family:ui-monospace,monospace"></div>
-           <div style="flex:1;min-width:190px">
-             <div class="small" style="color:#8b949e;margin-bottom:3px">Usuario (opcional)</div>
-             <input id="rxPvUsr" placeholder="mariaaa1010" onkeydown="if(event.key==='Enter')crmRxPrevalidar()"
-                    style="width:100%;background:#0f141d;border:1px solid #21283a;border-radius:6px;
-                           padding:7px 9px;color:#e6edf3;font-family:ui-monospace,monospace"></div>
-           <button class="mini-btn green" onclick="crmRxPrevalidar()">Buscar</button>
-         </div>
-         <div class="small" style="color:#5a6474">
-           Antes de crear un usuario nuevo. Dice si ese teléfono ya tiene cuenta acá, si ya
-           cobró el bono de primer ingreso y si su CBU aparece en otras cuentas.</div>
-         <div id="rxPvRes" style="margin-top:12px"></div>
-       </div>`;
-    const i=document.getElementById('rxPvTel'); if(i) i.focus();
-  }
-  window.crmRxPrevalidar = async function(){
-    const tel=(document.getElementById('rxPvTel')||{}).value||'';
-    const usr=(document.getElementById('rxPvUsr')||{}).value||'';
-    const box=document.getElementById('rxPvRes'); if(!box) return;
-    if(!String(tel).trim() && !String(usr).trim()){
-      box.innerHTML='<div class="alert-box" style="padding:10px">Poné al menos el teléfono.</div>'; return; }
-    box.innerHTML='<div class="load" style="color:#8b949e">Buscando…</div>';
-    try{
-      const pc=(typeof pcOperativa!=='undefined'?pcOperativa:'')||window.pcOperativa||'';
-      const { data, error } = typeof window.nodoPrevalidarConsultar==='function'
-        ? await window.nodoPrevalidarConsultar(tel||null, usr||null, pc)
-        : await supabaseClient.rpc('panel_prevalidar_usuario',{
-            p_secret: window.PANEL_DATA_SECRET,
-            p_pc_codigo: pc,
-            p_telefono: tel||null, p_usuario: usr||null });
-      if(error) throw new Error(error.message||'');
-      if(data && data.ok===false) throw new Error(data.error||'sin datos');
-      const v=String(data.veredicto||'').toUpperCase();
-      const col = v==='LIBRE'?'#12b76a':(v==='YA_EXISTE'?'#f5c518':'#f04438');
-      const txt = v==='LIBRE'?'LIBRE · se puede crear'
-                : v==='YA_EXISTE'?'YA EXISTE · usá la cuenta que ya tiene'
-                : 'REVISAR · mirá los motivos';
-      box.innerHTML =
-        `<div style="border:1px solid ${col}55;background:${col}14;border-radius:8px;padding:11px 13px;margin-bottom:10px">
-           <b style="color:${col};font-size:15px">${escapeHtml(txt)}</b></div>`
-      + ((data.motivos||[]).length
-          ? '<div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px">'
-            + (data.motivos||[]).map(m=>{
-                const nivel=String(m.nivel||m.gravedad||'').toUpperCase();
-                const c = nivel==='ALTO'?'#f04438':(nivel==='MEDIO'?'#f5c518':'#8b949e');
-                return `<div style="border-left:3px solid ${c};padding:2px 0 2px 10px">
-                          <b style="color:${c};font-size:11px">${escapeHtml(nivel||'INFO')}</b>
-                          <div class="small" style="color:#c9d1d9">${escapeHtml(m.detalle||m.texto||m.motivo||JSON.stringify(m))}</div>
-                        </div>`; }).join('')
-            + '</div>'
-          : '<div class="small" style="color:#5a6474;margin-bottom:10px">Sin observaciones.</div>')
-      + ((data.cuentas||[]).length
-          ? '<div class="small" style="color:#8b949e">Cuentas con ese teléfono: '
-            + (data.cuentas||[]).map(x=>'<b style="color:#e6edf3">'+escapeHtml(x.usuario||x)+'</b>').join(' · ')+'</div>'
-          : '');
-    }catch(e){
-      box.innerHTML='<div class="err-box" style="padding:10px">No se pudo consultar: '+escapeHtml(e.message||'')+'</div>';
-    }
-  };
-
   // Los dormidos salen de la base, NO del CRM en memoria: ahí Whaticket entra recortado
   // a 1000 filas de 170k y al que nunca operó lo marca NUEVO. Medido en P5: 398 para
   // recuperar y 315 no aparecían en ninguna lista.
@@ -946,44 +873,23 @@ window.crmBuscarDebounce=function(){
     crmRxWhatsapp(usuario, tel);          // usa el mensaje rotativo y suma al contador
   };
 
-  // Prevalidar sin salir del CRM: mismo chequeo del botón grande, en un modal chico.
-  window.crmPrevalidarRapido = async function(usuario){
-    abrirModal('✅ Prevalidar · '+usuario,
-      '<div class="load" style="padding:14px;color:#8b949e">Consultando…</div>', null, 'Cerrar');
+  // Qué comparte un jugador con otros: el teléfono, el bono de primer ingreso y la cuenta donde cobra. Antes de crear no hace
+  // falta venir acá: el cartel de crear ya lo dice (Juan, 29/12).
+  window.crmAntecedentes = async function(usuario){
+    abrirModal('Qué comparte '+usuario+' con otros', '<div class="small" style="padding:14px;color:#8b949e">Buscando…</div>', null, 'Cerrar');
     const pinta = h => { const b=document.getElementById('modalBody'); if(b) b.innerHTML=h; };
     try{
-      const tel = await _rxTelefonoDe(usuario);
-      const pc = (typeof pcOperativa!=='undefined'?pcOperativa:'')||window.pcOperativa||'';
-      const { data, error } = typeof window.nodoPrevalidarConsultar==='function'
-        ? await window.nodoPrevalidarConsultar(tel||null, usuario, pc)
-        : await supabaseClient.rpc('panel_prevalidar_usuario',{
-            p_secret: window.PANEL_DATA_SECRET,
-            p_pc_codigo: pc,
-            p_telefono: tel||null, p_usuario: usuario });
-      if(error) throw new Error(error.message||'');
-      if(data && data.ok===false) throw new Error(data.error||'sin datos');
-      const v=String(data.veredicto||'').toUpperCase();
-      const col = v==='LIBRE'?'#12b76a':(v==='YA_EXISTE'?'#f5c518':'#f04438');
-      pinta(
-        `<div style="border:1px solid ${col}55;background:${col}14;border-radius:8px;padding:11px 13px;margin-bottom:10px">
-           <b style="color:${col};font-size:15px">${escapeHtml(v||'—')}</b>
-           ${tel?'<div class="small" style="color:#8b949e;margin-top:3px">Teléfono '+escapeHtml(tel)+'</div>':''}
-         </div>`
-      + ((data.motivos||[]).length
-          ? (data.motivos||[]).map(m=>{
-              const n=String(m.nivel||m.gravedad||'').toUpperCase();
-              const c=n==='ALTO'?'#f04438':(n==='MEDIO'?'#f5c518':'#8b949e');
-              return `<div style="border-left:3px solid ${c};padding:2px 0 2px 10px;margin-bottom:6px">
-                        <b style="color:${c};font-size:11px">${escapeHtml(n||'INFO')}</b>
-                        <div class="small" style="color:#c9d1d9">${escapeHtml(m.detalle||m.texto||m.motivo||'')}</div>
-                      </div>`; }).join('')
-          : '<div class="small" style="color:#5a6474">Sin observaciones.</div>')
-      + ((data.cuentas||[]).length
-          ? '<div class="small" style="color:#8b949e;margin-top:8px">Otras cuentas con ese teléfono: '
-            + (data.cuentas||[]).map(x=>'<b style="color:#e6edf3">'+escapeHtml(x.usuario||x)+'</b>').join(' · ')+'</div>'
-          : ''));
+      const tel = await _rxTelefonoDe(usuario), d = await window.nodoAntecedentes(tel||null, usuario), yo = String(usuario).toLowerCase();
+      const otros = l => [...new Set(l.map(x=>String(x||'').trim().toLowerCase()).filter(x=>x && x!==yo))];
+      const ver = l => l.map(u=>'<button class="mini-btn gray" style="margin:3px 4px 0 0" onclick="abrirPerfilJugador(\''+escapeHtml(u.replace(/['\\]/g,''))+'\')">'+escapeHtml(u)+'</button>').join('');
+      const fila = (t, l, no) => '<div style="border:1px solid #21283a;border-radius:8px;padding:9px 11px;margin-bottom:7px"><div class="small" style="color:#8b949e">'+t+'</div>'
+        + (l.length ? '<div style="margin-top:2px">También '+(l.length===1?'es de':'es de estos '+l.length)+': '+ver(l)+'</div>' : '<div style="margin-top:2px">'+no+'</div>')+'</div>';
+      const cbus = (d.cbus||[]).map(c=>({ cbu:c.cbu, de:otros(String(c.usuarios||'').split(' · ')) })).filter(c=>c.de.length);
+      pinta(fila('Su teléfono'+(tel?', '+escapeHtml(tel):''), otros((d.cuentas||[]).map(c=>c.usuario)), tel?'No lo tiene nadie más.':'No tiene teléfono guardado.')
+        + (cbus.length ? cbus.slice(0,5).map(c=>fila('Su cuenta de cobro, '+escapeHtml(c.cbu), c.de)).join('') : fila('Su cuenta de cobro', [], 'No la usa nadie más.'))
+        + fila('Bono de primer ingreso', [], Number(d.bonos)>0 ? 'Con ese teléfono se cobró'+(Number(d.bonos)>1?' '+Number(d.bonos)+' veces':'')+'.' : 'Con ese teléfono no se cobró.'));
     }catch(e){
-      pinta('<div class="err-box" style="padding:10px">No se pudo consultar: '+escapeHtml(e.message||'')+'</div>');
+      pinta('<div class="err-box" style="padding:10px">No se pudo buscar. Cerrá y probá de nuevo.</div>');
     }
   };
 
@@ -1077,78 +983,6 @@ window.crmBuscarDebounce=function(){
       toast('✓ '+Number(res.data.cantidad||0)+' usuarios unificados','green');
       _rxCargar();
     }catch(e){ toast('No se pudo limpiar: '+(e.message||''),'red'); }
-  };
-
-  // ── Prevalidar antes de crear ─────────────────────────────────────────────
-  window.crmAbrirPrevalidar = function(){
-    abrirModal('✅ Prevalidar antes de crear un usuario',
-      `<div style="display:flex;flex-direction:column;gap:9px">
-         <div class="small" style="color:#8b949e">Antes de dar de alta, chequeá si esa persona ya
-           tiene cuenta. Con el teléfono alcanza; el usuario que pide es opcional.</div>
-         <div style="display:flex;gap:8px;flex-wrap:wrap">
-           <input id="pvTel" placeholder="Teléfono" inputmode="numeric"
-                  style="flex:1;min-width:170px;height:38px;padding:0 10px">
-           <input id="pvUsr" placeholder="Usuario que pide (opcional)"
-                  style="flex:1;min-width:170px;height:38px;padding:0 10px">
-           <button class="mini-btn green" style="height:38px;padding:0 16px" onclick="crmPrevalidar()">Consultar</button>
-         </div>
-         <div id="pvOut"></div>
-       </div>`, null, 'Cerrar');
-    setTimeout(()=>{ const t=document.getElementById('pvTel'); if(t) t.focus(); },80);
-    const go=e=>{ if(e.key==='Enter') window.crmPrevalidar(); };
-    setTimeout(()=>{ ['pvTel','pvUsr'].forEach(i=>{const el=document.getElementById(i); if(el) el.addEventListener('keydown',go);}); },80);
-  };
-  window.crmPrevalidar = async function(){
-    const out=document.getElementById('pvOut'); if(!out) return;
-    const tel=(document.getElementById('pvTel')||{}).value||'';
-    const usr=(document.getElementById('pvUsr')||{}).value||'';
-    if(!String(tel).replace(/\D/g,'') && !String(usr).trim()){
-      out.innerHTML='<div class="alert-box" style="padding:9px">Poné al menos el teléfono o el usuario.</div>'; return; }
-    out.innerHTML='<div class="small" style="color:#8b949e;padding:9px">Consultando…</div>';
-    try{
-      const pc=(typeof pcOperativa!=='undefined'?pcOperativa:'')||window.pcOperativa||'';
-      const { data, error } = typeof window.nodoPrevalidarConsultar==='function'
-        ? await window.nodoPrevalidarConsultar(tel||null, usr||null, pc)
-        : await supabaseClient.rpc('panel_prevalidar_usuario',{
-            p_secret: window.PANEL_DATA_SECRET,
-            p_pc_codigo: pc,
-            p_telefono: tel||null, p_usuario: usr||null });
-      if(error) throw new Error(error.message||'falló la consulta');
-      if(!data || data.ok===false) throw new Error((data&&data.error)||'sin datos');
-      const col = data.veredicto==='LIBRE' ? '#22c55e' : data.veredicto==='YA_EXISTE' ? '#ef4444' : '#f5c518';
-      const txt = data.veredicto==='LIBRE' ? 'SE PUEDE CREAR'
-                : data.veredicto==='YA_EXISTE' ? 'YA TIENE CUENTA — NO CREAR' : 'REVISAR ANTES DE CREAR';
-      out.innerHTML =
-        `<div style="border:1.5px solid ${col};background:${col}14;border-radius:10px;padding:11px 13px">
-           <div style="font-weight:900;color:${col};font-size:15px">${txt}</div>
-           <ul style="margin:7px 0 0;padding-left:19px;font-size:13px">${
-             (data.motivos||[]).map(m=>`<li style="margin:3px 0;color:${
-               m.nivel==='ALTO'?'#fca5a5':m.nivel==='MEDIO'?'#fde68a':m.nivel==='OK'?'#86efac':'#8b949e'
-             }">${escapeHtml(m.texto)}</li>`).join('')}</ul>
-         </div>`
-      + ((data.cuentas||[]).length
-        ? `<div style="margin-top:10px"><div class="small" style="color:#8b949e;margin-bottom:4px">Cuentas de ese teléfono</div>
-           <table style="width:100%;border-collapse:collapse;font-size:12.5px">
-             <thead><tr><th style="text-align:left;padding:5px">Ofi</th><th style="text-align:left;padding:5px">Usuario</th>
-               <th style="padding:5px">Estado</th><th style="padding:5px">Cargas</th><th style="padding:5px">Retiros</th>
-               <th style="padding:5px">Bonos</th><th style="padding:5px"></th></tr></thead><tbody>${
-             data.cuentas.map(c=>`<tr style="border-top:1px solid #21283a;${c.misma_oficina?'background:rgba(239,68,68,.07)':''}">
-               <td style="padding:5px;font-family:ui-monospace,monospace;font-weight:700">${escapeHtml(c.pc)}</td>
-               <td style="padding:5px"><b>${escapeHtml(c.usuario)}</b></td>
-               <td style="padding:5px;text-align:center;color:#8b949e">${escapeHtml(c.estado||'—')}</td>
-               <td style="padding:5px;text-align:center">${c.cargas||0}</td>
-               <td style="padding:5px;text-align:center">${c.retiros||0}</td>
-               <td style="padding:5px;text-align:center">${Number(c.bonos)?'<b style="color:#f5c518">'+c.bonos+'</b>':'0'}</td>
-               <td style="padding:5px;text-align:right"><button class="mini-btn gray"
-                   onclick="abrirPerfilJugador('${String(c.usuario).replace(/'/g,"\\'")}')">🌳</button></td>
-             </tr>`).join('')}</tbody></table></div>` : '')
-      + ((data.cbus||[]).length
-        ? `<div style="margin-top:10px"><div class="small" style="color:#8b949e;margin-bottom:4px">CBU compartido con otras cuentas</div>${
-           data.cbus.map(c=>`<div style="background:#1a1f2b;border:1px solid #2a3344;border-radius:7px;padding:8px 10px;margin-bottom:5px">
-             <div style="font-family:ui-monospace,monospace;font-size:12px">${escapeHtml(c.cbu)}${c.titular?' · <b>'+escapeHtml(c.titular)+'</b>':''}</div>
-             <div class="small" style="color:#fca5a5;margin-top:2px">${c.cuentas} cuentas: ${escapeHtml(c.usuarios||'')}</div>
-           </div>`).join('')}</div>` : '');
-    }catch(e){ out.innerHTML='<div class="err-box" style="padding:9px">'+escapeHtml(e.message||'error')+'</div>'; }
   };
 
   function renderCRM(){
@@ -1317,7 +1151,7 @@ window.crmBuscarDebounce=function(){
             + '<td onclick="event.stopPropagation()"><div class="crm-actions">'
               + (tel ? '<button class="mini-btn blue" title="Escribirle por WhatsApp" onclick="crmContactar(\'' + escapeHtml(uEsc) + '\')">💬</button>' : '')
               + '<button class="mini-btn green" title="Notificación al jugador" onclick="crmPushIndividual(\'' + escapeHtml(uEsc) + '\')">📲</button>'
-              + '<button class="mini-btn yellow" title="Prevalidar: otra cuenta, bono cobrado o CBU repetido" onclick="crmPrevalidarRapido(\'' + escapeHtml(uEsc) + '\')">✅</button>'
+              + '<button class="mini-btn yellow" title="Qué comparte con otros: teléfono, cuenta de cobro o bono" onclick="crmAntecedentes(\'' + escapeHtml(uEsc) + '\')">✅</button>'
               + '<button class="mini-btn gray" title="Perfil completo" onclick="abrirPerfilJugador(\'' + escapeHtml(uEsc) + '\')">🌳</button>'
             + '</div></td>'
             + '</tr>';
@@ -1337,6 +1171,8 @@ window.crmBuscarDebounce=function(){
   // el botón no podía decir a quién ni a cuántos les estaba mandando. Un disparo masivo
   // a ciegas no se le entrega a nadie. Queda el push por jugador, que sí sabe a quién va.
   async function pushEnviar(payload){
+    // Sin usuario, el servicio de avisos le manda a TODOS los jugadores de todas las oficinas. De acá nunca sale así.
+    if(!S(payload&&payload.usuario).trim()) return {ok:false,sent:0,error:"Falta el usuario"};
     try{
       const r=await fetch(window.PUSH_API_URL,{
         method:"POST",
@@ -1346,6 +1182,19 @@ window.crmBuscarDebounce=function(){
       return await r.json();
     }catch(e){return{ok:false,error:e.message};}
   }
+
+  // La notificación que manda NEXO (main/nexo-ventana.js). {usuario} es el nombre del que la recibe.
+  window.nodoNexoNotificar=(usuario,texto,titulo)=>{
+    const u=S(usuario).trim(), con=t=>S(t).replace(/\{usuario\}/gi,u);
+    return pushEnviar({usuario:u.toLowerCase(),title:con(titulo).trim()||("Hola "+u),body:con(texto),url:"/",tag:"nexo"});
+  };
+  // A varios, cuatro a la vez. Devuelve, uno por uno, si le llegó: NEXO los anota de a tandas (Juan, 29/12).
+  window.nodoNexoNotificarVarios=async function(lista){
+    const l=(Array.isArray(lista)?lista:[]).slice(0,20), r=l.map(()=>false); let i=0;
+    const uno=async()=>{ while(i<l.length){ const k=i++, x=l[k]||{}; const s=await window.nodoNexoNotificar(x.usuario,x.texto,x.titulo); r[k]=Number(s&&s.sent)>0; } };
+    await Promise.all([uno(),uno(),uno(),uno()]);
+    return r;
+  };
 
   window.crmPushIndividual=async function(usuario){
     const j=(window._crmJugadoresData||[]).find(x=>U(x.usuario)===U(usuario));

@@ -25,6 +25,8 @@ const api = {};
     }
     if(cbu && String(cbu).trim() !== String(destino||'').trim()) notas.push('CBU/CVU: '+cbu);
     if(obs) notas.push('Obs: '+obs);
+    // Si la cuenta ya cobró en otro usuario y se pagó igual, queda dicho en la fila (servidor/cobro-cruce.sql).
+    if(ctx.notaCobro) notas.push(String(ctx.notaCobro));
     return notas.join(' · ');
   }
 
@@ -69,6 +71,9 @@ function ultimoSaldoPostUsuarioHistorial(usuario){
 // ══════════════════════════════════════════════════════════════════════════════
   const _colaCarga = [];          // [{cid, ctx, estado:'espera'|'corriendo'}]
   let _colaCargaTimer = null;
+  let _dejePasar = false;         // ya se le dejó el lugar a uno después de la última carga
+  // Las lecturas de fondo (fichas, movimientos) esperan a que la cola quede vacía: agentes-cola-y-sesion.js.
+  try{ deps.window.nodoCargasEnCola = function(){ return _colaCarga.length; }; }catch(_e){}
 
   function _colaCargaBox(){
     let box = deps.document.getElementById('colaCargaBox');
@@ -155,15 +160,23 @@ function ultimoSaldoPostUsuarioHistorial(usuario){
       if(deps.window._operacionManualEnCurso) return false;
       const w = deps.window._watchdog;
       if(w && w.busy > 0) return false;
+      // Una lectura de fondo no cuenta: la cola de Agentes la corta apenas entra la carga (26/12: la primera de la cola
+      // esperaba hasta 26 s a que terminara de leer las fichas).
       const cola = deps.window._drexCola;
-      if(cola && (cola.activo || cola.pendientes > 0)) return false;
+      if(cola){
+        const reales = cola.reales === undefined ? cola.pendientes : cola.reales;
+        if((cola.activo && !cola.activo.cede) || reales > 0) return false;
+      }
     }catch(_e){}
     return true;
   }
   async function _colaCargaTick(){
-    if(!_colaCarga.length) return;
+    if(!_colaCarga.length){ _colaCargaParar(); return; }
     if(_colaCarga.some(function(x){ return x.estado==='corriendo'; })) return;   // de a una
     if(!_agenteLibre()) return;                                                  // el agente es uno solo
+    // Alguien espera Agentes para mirar las fichas de un retiro o pagarlo por partes: pasa uno entre carga y carga.
+    if(!_dejePasar && Date.now() - Number(deps.window._nodoEsperaAgentes || 0) < 900){ _dejePasar = true; return; }
+    _dejePasar = false;
     const it = _colaCarga[0];
     it.estado = 'corriendo';
     _colaCargaRender();
@@ -174,10 +187,15 @@ function ultimoSaldoPostUsuarioHistorial(usuario){
       if(i>=0) _colaCarga.splice(i,1);
       _colaCargaRender();
     }
+    _colaCargaTick();     // la que sigue arranca en el acto (antes esperaba la vuelta del reloj)
   }
   function _colaCargaArrancar(){
     if(_colaCargaTimer) return;
-    _colaCargaTimer = setInterval(function(){ _colaCargaTick(); }, 2500);
+    _colaCargaTimer = setInterval(function(){ _colaCargaTick(); }, 400);
+  }
+  function _colaCargaParar(){
+    if(_colaCargaTimer) clearInterval(_colaCargaTimer);
+    _colaCargaTimer = null;
   }
 
   // Punto de entrada de "Aprobar": encola y devuelve enseguida. El operador puede seguir
@@ -198,6 +216,39 @@ function ultimoSaldoPostUsuarioHistorial(usuario){
       : '🕒 En cola · se carga en un momento', 'blue');
     _colaCargaTick();     // si el agente está libre, arranca ya
   }
+
+// El bono de primer ingreso se averigua con la carga ya en la cola: nunca frena el "Acreditar" (Juan, 26/12:
+// "hasta 2 min en revisar todo antes de permitir aceptar"). Dos casos:
+//   · todavía no se sabía al aprobar (ctx.promoPendiente): si le toca, va; si su cuenta ya lo cobró con otro usuario,
+//     no va solo — es la regla de siempre, y se avisa;
+//   · el operador ya lo dejó puesto: se vuelve a mirar que no se lo hayan dado en el medio (dos cargas seguidas del
+//     mismo jugador, aceptadas una atrás de la otra, cobraban el bono dos veces).
+const BONO_ESPERA_MS = 6000;
+async function _resolverBono(ctx){
+  const W = deps.window, u = ctx.usuario;
+  const conTope = function(p){
+    let t = null;
+    return Promise.race([Promise.resolve(p).catch(function(){ return null; }),
+      new Promise(function(r){ t = deps.setTimeout(function(){ r(null); }, BONO_ESPERA_MS); })
+    ]).then(function(x){ try{ clearTimeout(t); }catch(_e){} return x; });
+  };
+  try{
+    if(ctx.promoPendiente){
+      const p = await conTope(ctx.promoPendiente);
+      ctx.promoPendiente = null;
+      if(p && p.estado === 'si' && !p.compartida)
+        Object.assign(ctx, { bonoAplicar:true, bonoPct:p.pct, bonoMax:p.max, promoBilleteraId:p.billeteraId });
+      else if(p && p.estado === 'si') deps.toast('A '+u+' se le cargó sin bono: su cuenta ya lo cobró con otro usuario.','yellow');
+      else if(!p || p.estado === 'sin') deps.toast('No se pudo ver si a '+u+' le toca el bono: se cargó sin bono.','yellow');
+    }else if(ctx.bonoAplicar && typeof W.nodoPromoDe === 'function'){
+      const p = await conTope(W.nodoPromoDe(u, true));
+      if(p && p.estado === 'no'){
+        ctx.bonoAplicar = false;
+        deps.toast(u+' ya recibió el bono de primer ingreso: esta carga va sin bono.','yellow');
+      }
+    }
+  }catch(e){ console.warn('[bono]', e); }
+}
 
 async function _ejecutarSolicitudAhora(ctx){
     // PORTAL SAFE V3: mismo motor estable que operación manual, pero origen LANDING.
@@ -230,7 +281,24 @@ async function _ejecutarSolicitudAhora(ctx){
         return;
       }
     }
-    if(!deps._drexGlobalLock('portal')){
+    // Cruce de cuentas de cobro (Juan, 17/12): si la cuenta de este retiro ya cobró en otro usuario, o el mismo
+    // titular aparece en otro usuario, se pausa ACÁ, antes de tocar nada. Lo que se responde queda guardado y no
+    // se vuelve a preguntar. Si el servidor no contesta, avisa y sigue (renderer/portal/cobro-cruce.js).
+    if(String(ctx.tipo||'').toUpperCase()==='RETIRO' && !ctx.cobroRevisado && typeof deps.window.nodoCobroRevisar === 'function'){
+      const _cobro = await deps.window.nodoCobroRevisar(ctx.id, {
+        usuario:ctx.usuario, monto:ctx.montoAprobado, destino:ctx.destino, cbu:ctx.cbu, titular:ctx.titular
+      });
+      if(!_cobro || !_cobro.seguir){
+        if(_cobro && _cobro.cerrar){
+          try{ deps.cerrarPortalJobModal(); }catch(_e){}
+          try{ await deps.cargarSolicitudesPortal(true); }catch(_e){}
+        }
+        return;
+      }
+      if(_cobro.nota) ctx.notaCobro = _cobro.nota;
+    }
+    // Un retiro que esperó una respuesta puede encontrar Agentes tomado: espera su turno. Antes salía de la cola sin hacerse.
+    if(!deps._drexGlobalLock('portal') && !(typeof deps.window.nodoTomarAgentes === 'function' && await deps.window.nodoTomarAgentes('portal', 30000))){
       deps.toast('Hay otra operación corriendo en Agentes ahora mismo (manual u otra). Esperá a que termine.', 'yellow');
       return;
     }
@@ -278,17 +346,26 @@ async function _ejecutarSolicitudAhora(ctx){
       try{ if(deps.window._traza && !deps.window._traza.fin && deps.window._traza.pasos && deps.window._traza.pasos.length){ deps._trazaFin('err'); } }catch(_e){}
     };
 
+    let _marcada = Promise.resolve();
     try{
       // Mismo fix que en la carga manual: candado del watchdog para TODA la secuencia
       // (sesión + búsqueda + carga), sin huecos — evita que un check ya programado del
       // watchdog refresque la página de Agentes justo cuando se está por aplicar.
       deps._wdLock();
       if(res) res.innerHTML = '<div class="alert-box" style="padding:8px 10px">Operando en Agentes...</div>';
-      await deps.actualizarSolicitudPortal(id, 'EN_PROCESO', {etapa:'PORTAL_OPERANDO_PANEL', monto_aprobado:montoAbs, titular:ctx.titular, destino:ctx.destino, cbu:ctx.cbu, observacion:ctx.obs});
+      // En una carga se marca mientras se busca al jugador (buscar no mueve plata) y se espera antes de seguir.
+      _marcada = Promise.resolve(deps.actualizarSolicitudPortal(id, 'EN_PROCESO', {etapa:'PORTAL_OPERANDO_PANEL', monto_aprobado:montoAbs, titular:ctx.titular, destino:ctx.destino, cbu:ctx.cbu, observacion:ctx.obs}));
+      _marcada.catch(function(){});
+      if(tipo !== 'CARGA') await _marcada;
+      const _bonoListo = tipo === 'CARGA' ? _resolverBono(ctx) : null;
 
       if(tipo === 'RETIRO'){
-        const check = await deps.verificarRetiro24h(usuario);
-        if(check.bloqueado){
+        // Con la cuenta de ESTE retiro (Juan, 17/12: "el sistema no prioriza los CBU o alias"): sin ella, la
+        // misma persona sólo se buscaba por las cuentas de retiros anteriores del usuario, y una cuenta que ya
+        // cobró para otro usuario pasaba si este nunca la había usado.
+        const check = await deps.verificarRetiro24h(usuario, { destino: ctx.destino || '', cbu: ctx.cbu || '', titular: ctx.titular || '' });
+        // r24Revisado: el operador ya lo vio y decidió en el cartel nuevo de Aprobar ("Ver y decidir").
+        if(check.bloqueado && !ctx.r24Revisado){
           const proceder = await deps.confirmarRetiroDuplicado(check);
           if(!proceder){
             await deps.actualizarSolicitudPortal(id, 'EN_REVISION', {etapa:'PORTAL_CANCELADA_RETIRO_24H'});
@@ -301,28 +378,41 @@ async function _ejecutarSolicitudAhora(ctx){
       deps.toast('Portal: abriendo backoffice...', 'blue');
       deps._trazaPaso('Abriendo sesión de Agentes...');
       if(!await deps.ensureDrexSession()){
+        await _marcada;
         await deps.actualizarSolicitudPortal(id, 'EN_REVISION', {etapa:'PORTAL_SIN_SESION_AGENTES'});
         if(res) res.innerHTML = '<div class="err-box" style="padding:8px 10px">Abrí la sesión de Agentes y reintentá.</div>';
         deps._trazaPaso('Falta sesión de Agentes','err'); deps._trazaFin('err');
         return;
       }
-      deps._trazaPaso('Sesión de Agentes lista','ok');
+      if(deps.window._drexPaginaError) deps._trazaPaso('Agentes muestra un error · volviendo a abrirlo','warn'); else deps._trazaPaso('Sesión de Agentes lista','ok');
 
       deps.toast('Portal: buscando '+usuario+'...', 'blue');
       deps._trazaPaso('Buscando '+usuario+' en Agentes...');
       deps._wdLock();
       let busqueda;
       try{
-        busqueda = await deps.callDrex('buscarUsuario', usuario, { skipBalance: false });
+        busqueda = await deps.callDrex('buscarUsuario', usuario, { skipBalance: false, confirmarSaldo: tipo === 'RETIRO' });
+      }catch(e){
+        // Falló buscando: no se tocó plata. Vuelve a la lista para reintentar, no queda como error.
+        busqueda = { ok:false, pageError:true, exists:false, message:(e && e.message) || '' };
       }finally{
         deps._wdUnlock();
+      }
+      await _marcada;      // de acá en adelante se escribe otro estado o se mueve plata: el EN_PROCESO ya tiene que estar
+
+      // Cancelación segura antes de aplicar (todavía no se tocó plata).
+      if(deps.window._traza && deps.window._traza.cancelada){
+        await deps.actualizarSolicitudPortal(id, 'EN_REVISION', {etapa:'PORTAL_CANCELADA_OPERADOR'});
+        if(res) res.innerHTML = '<div class="alert-box" style="padding:8px 10px">⛔ Cancelada antes de aplicar. No se tocó nada en el casino.</div>';
+        deps._trazaFin('warn'); deps.toast('Portal: cancelada', 'yellow');
+        await deps.cargarSolicitudesPortal(true); return;
       }
 
       // Distinguir un error de página (403/CDN) o sesión caída de un "usuario no existe" real.
       // Antes ambos caían en el mismo mensaje engañoso "Usuario no encontrado". Acá la solicitud
       // queda EN_REVISION (no ERROR_OPERATIVO) para que se pueda reintentar sin marcarla mal.
       if(busqueda && (busqueda.pageError || busqueda.needsLogin)){
-        const _motivo = busqueda.pageError ? 'Error de página en Agentes (403/CDN)' : 'Sesión de agentes caída';
+        const _motivo = busqueda.pageError ? (/^El casino/.test(busqueda.message||'') ? busqueda.message : 'Agentes no contestó') : 'Sesión de agentes caída';
         await deps.actualizarSolicitudPortal(id, 'EN_REVISION', {etapa: busqueda.pageError ? 'PORTAL_PAGE_ERROR_BUSCAR' : 'PORTAL_SESION_CAIDA_BUSCAR'});
         if(res) res.innerHTML = '<div class="err-box" style="padding:8px 10px">'+deps.esc(_motivo)+' · no se operó. '+(busqueda.needsLogin?'Reingresá credenciales':'Reintentá')+' y volvé a aprobar.</div>';
         deps.toast('Portal: '+_motivo+' · reintentá', 'red');
@@ -341,13 +431,6 @@ async function _ejecutarSolicitudAhora(ctx){
         return;
       }
       deps._trazaPaso(usuario+' encontrado'+(busqueda.balance?.raw?(' · saldo '+busqueda.balance.raw.trim()):''), 'ok');
-      // Cancelación segura antes de aplicar (todavía no se tocó plata).
-      if(deps.window._traza && deps.window._traza.cancelada){
-        await deps.actualizarSolicitudPortal(id, 'EN_REVISION', {etapa:'PORTAL_CANCELADA_OPERADOR'});
-        if(res) res.innerHTML = '<div class="alert-box" style="padding:8px 10px">⛔ Cancelada antes de aplicar. No se tocó nada en el casino.</div>';
-        deps._trazaFin('warn'); deps.toast('Portal: cancelada', 'yellow');
-        await deps.cargarSolicitudesPortal(true); return;
-      }
 
       // Mismo criterio que operación manual: para retiro solo bloqueamos si el saldo leído es confiable.
       if(tipo === 'RETIRO'){
@@ -368,6 +451,7 @@ async function _ejecutarSolicitudAhora(ctx){
       // BET300 tiene un campo "Bono" propio y lo registra como "Bono jugador" (distinto de
       // "Deposito de un jugador"). Casinodrex no lo tiene → ahí el preload ignora la opción,
       // devuelve bonoAplicado:0 y se sigue haciendo la segunda carga de siempre.
+      if(_bonoListo) await _bonoListo;
       const _bonoCalc = (function(){
         if(tipo !== 'CARGA' || !ctx.bonoAplicar || !(Number(ctx.bonoPct) > 0)) return { monto:0 };
         // Sin billetera PROMO no podríamos anotar el bono en Chunior ni en historial_ops. Si
@@ -620,6 +704,7 @@ async function _ejecutarSolicitudAhora(ctx){
                 if(filaBono && filaBono.id){ try{ await deps.supabaseClient.from('historial_ops').update({saldo_pre:_bonoPre, saldo_post:_bonoPost}).eq('id', filaBono.id); }catch(_e){} }
                 try{ await deps.ajustarSaldoBilletera(bilPromo.ID_BILLETERA, bonoMonto); }catch(_e){}
                 try{ if(deps.window.jugadorRegistrarDato) deps.window.jugadorRegistrarDato(usuario, { bono:{estado:'APLICADO', pct:ctx.bonoPct, monto:bonoMonto} }); }catch(_e){}
+                try{ if(typeof deps.window.nodoBonoDado === 'function') deps.window.nodoBonoDado(usuario); }catch(_e){}
                 deps.toast('🎁 Bono '+ctx.bonoPct+'% acreditado: '+deps.money(bonoMonto), 'green');
                 if(bilPromo.CHUNIOR_UID){
                   // Igual que la carga del jugador. Antes, al llegar el N° no se volvía a dibujar el
@@ -677,12 +762,21 @@ async function _ejecutarSolicitudAhora(ctx){
         deps.toast('Portal con error · revisar', 'red');
       }
 
-      try{ await deps.window.ctrlElectron.navigateAgent(); }catch(e){}
-      await deps.cargarHistorial();
-      await deps.cargarSolicitudesPortal(true);
-      try{ await deps.refreshAgent(); }catch(e){}
+      // Con otra esperando no se frena a ordenar la pantalla: Agentes lo mueve la que sigue, el historial se pide sin
+      // esperarlo y la bandeja ya la refresca actualizarSolicitudPortal. Si la que sigue es del mismo jugador sí se
+      // espera: su saldo de respaldo sale del historial.
+      const _sigue = _colaCarga.find(function(x){ return x.estado === 'espera'; });
+      if(_sigue && deps.normalizar((_sigue.ctx && _sigue.ctx.usuario) || '') !== deps.normalizar(usuario)){
+        Promise.resolve(deps.cargarHistorial()).catch(function(e){ console.warn('[cola carga] historial', e); });
+      }else{
+        try{ await deps.window.ctrlElectron.navigateAgent(); }catch(e){}
+        await deps.cargarHistorial();
+        await deps.cargarSolicitudesPortal(true);
+        try{ await deps.refreshAgent(); }catch(e){}
+      }
       try{ deps.renderBillerasInicio(); deps.poblarManualBilletera(); }catch(e){}
     }catch(e){
+      try{ await _marcada; }catch(_e){}
       const _fh = await deps.registrarEnHistorial({usuario, tipo, monto:montoAbs, billetera_id:bil?bil.ID_BILLETERA:null, billetera_nombre:bil?bil.NOMBRE_VISIBLE:null, origen:'LANDING', estado:'ERROR', notas:'Solicitud portal #'+id+' · '+(e.message||'excepción'), solicitud_id:id});
       await deps.actualizarSolicitudPortal(id, 'ERROR_OPERATIVO', {etapa:'PORTAL_EXCEPCION', error:e.message||String(e), monto_aprobado:montoAbs});
       try{ if(typeof deps.colaPendientesAdd==='function' && tipo==='CARGA') deps.colaPendientesAdd({ clase:'CARGA', usuario, monto:montoAbs, motivo:e.message||'excepción', solicitudId:id, billeteraNombre:(bil&&(bil.NOMBRE_VISIBLE||bil.NOMBRE))||'', titular:ctx.titular||'', destino:ctx.destino||'', cbu:ctx.cbu||'', obs:ctx.obs||'', posibleAplicada:/timeout|tard[oó] demasiado/i.test(String(e.message||'')) }); }catch(_e){}

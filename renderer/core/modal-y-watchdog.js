@@ -25,7 +25,7 @@ if(enElectron){
 }
 
 // ── Saldo del agente (widget del sidebar) ─────────────────────────────────────
-async function refrescarSaldoAgente(){
+async function refrescarSaldoAgente(opts){
   if(!enElectron) return;
   const el = document.getElementById("agentBalanceVal");
   // Esto es un WIDGET: no puede meterse en el medio de una operación. La cola de Agentes serializa
@@ -34,32 +34,82 @@ async function refrescarSaldoAgente(){
   // a "tokens-report" y volver, así que la pantalla se movía abajo de la operación: el panel lo veía
   // como "la página se recargó durante la operación", reintentaba, y al minuto volvía a pasar. Ese
   // es el loop corto que siguen reportando las oficinas de BET300 (H-7).
-  const _conCandado = typeof _drexGlobalLock === 'function' && typeof _drexGlobalUnlock === 'function';
-  if(_conCandado && !_drexGlobalLock('saldo del agente')){
+  // Tampoco al revés (Juan, 26/12): tomaba el candado de las operaciones y, mientras leía, no se podía cargar nada.
+  // Ahora la cola no la deja entrar en el medio y la corta si entra una operación (agentes-cola-y-sesion.js).
+  if(_agentesOperando()){
     if(el && !el.textContent.trim()) el.textContent = "—";
-    return;                               // hay algo operando: se lee en el próximo minuto
+    return;                               // hay algo operando: se lee después
   }
-  if(el) el.textContent = "Cargando...";
+  const antes = el ? el.textContent.trim() : '';
+  if(el && (!(opts && opts.fondo) || !/\d/.test(antes))) el.textContent = "Cargando...";
   try{
     await window.ctrlElectron.openAgentWindow();
     const r = await callDrex("obtenerSaldoAgente");
-    if(r && r.balance && r.balance.raw){ if(el) el.textContent = r.balance.raw.trim(); }
+    if(r && r.motivo === 'CEDIDA'){ if(el) el.textContent = /\d/.test(antes) ? antes : "—"; }
+    else if(r && r.balance && r.balance.raw){ if(el) el.textContent = r.balance.raw.trim(); void _reportarFichasAgente(r, 'saldo'); }
     else if(r && r.needsLogin){ if(el) el.textContent = "🔐 Login"; }
-    else { if(el) el.textContent = "—"; }
+    else { if(el) el.textContent = "—"; window._fichasAgenteLeidasEn = Date.now() - 3 * 60000; }   // sin número: se prueba en 2 minutos, no en cada vuelta
   }catch(e){
     if(el) el.textContent = "⚠ Error";
-  }finally{
-    if(_conCandado) _drexGlobalUnlock();
+    window._fichasAgenteLeidasEn = Date.now() - 3 * 60000;
   }
 }
+// ── Fichas del agente al servidor (la encargada, 17/12) ─────────────────────────────────────────
+// Cada lectura buena de las fichas del agente va a panel_reportar_saldo_agente: el servidor guarda la última
+// por oficina (y una cada 10 min de historia) y el admin las ve todas juntas con admin_saldo_fichas_agentes.
+// Se manda si cambió o, si no cambió, cada 5 min (así el admin sabe que la lectura sigue viva). Nunca frena
+// nada: si falla, queda en la consola y se reintenta con la próxima lectura.
+const _fichasAlServidor = { valor: null, ts: 0, enCurso: false, pcInvalida: '' };
+async function _reportarFichasAgente(r, origen){
+  const v = r && r.balance ? Number(r.balance.value) : NaN;
+  if(!Number.isFinite(v)) return;
+  // La leyó el control de saldos o la revisión de movimientos: sirve igual para el número del costado.
+  window._fichasAgenteLeidasEn = Date.now();
+  try{ const el = document.getElementById("agentBalanceVal"), t = String(r.balance.raw || '').trim(); if(el && /\d/.test(t)) el.textContent = t; }catch(_e){}
+  if(!(v > 0) || _fichasAlServidor.enCurso) return;
+  if(typeof supabaseClient === 'undefined' || !supabaseClient || typeof supabaseClient.rpc !== 'function') return;
+  const pc = String((typeof pcOperativa !== 'undefined' && pcOperativa) || window.pcOperativa || '').trim().toUpperCase();
+  if(!pc || pc === _fichasAlServidor.pcInvalida) return;
+  const ahora = Date.now();
+  if(_fichasAlServidor.valor === v && ahora - _fichasAlServidor.ts < 5 * 60000) return;
+  _fichasAlServidor.enCurso = true;
+  try{
+    const op = (typeof operador !== 'undefined' && operador)
+      ? (typeof operador === 'string' ? operador : (operador.usuario || operador.nombre || '')) : '';
+    const backend = String((window._agentBackendState && window._agentBackendState.backend) || '').toLowerCase();
+    const { data, error } = await supabaseClient.rpc('panel_reportar_saldo_agente', {
+      p_secret: window.PANEL_DATA_SECRET,
+      p_pc_codigo: pc,
+      p_saldo: Math.round(v * 100) / 100,
+      p_texto: String((r.balance && r.balance.raw) || '').trim().slice(0, 80) || null,
+      p_operador: String(op || '').slice(0, 60) || null,
+      p_origen: [backend, origen, r.fuente].filter(Boolean).join(' · ').slice(0, 40) || null
+    });
+    if(error){ console.warn('[fichas→servidor]', error.message || error); return; }
+    const d = typeof data === 'string' ? JSON.parse(data) : data;
+    if(d && d.ok === true){ _fichasAlServidor.valor = v; _fichasAlServidor.ts = ahora; }
+    // El servidor sólo acepta códigos tipo P4: con otro código no se insiste en cada lectura.
+    else if(d && d.error === 'PC_INVALIDA'){ _fichasAlServidor.pcInvalida = pc; console.warn('[fichas→servidor] código de oficina no aceptado:', pc); }
+    else console.warn('[fichas→servidor]', d);
+  }catch(e){ console.warn('[fichas→servidor]', e && e.message || e); }
+  finally{ _fichasAlServidor.enCurso = false; }
+}
+window._reportarFichasAgente = _reportarFichasAgente;
+
 // La primera lectura abre la ventana de Agentes: espera su paso del arranque por etapas, que la
 // hace él mismo (login-y-realtime.js). Antes se abría a los 4 s, todavía en el login.
+// Después, sólo si nadie las leyó en 5 minutos y Agentes lleva un rato quieto: cada operación ya las hace leer
+// cuando termina (_watchdogTrigger).
+const FICHAS_FRESCAS_MS = 5 * 60000;
+const AGENTES_CALMA_MS = 25000;
 function _saldoAgenteSiToca(){
   if(window.nodoArranqueHabilitado && !window.nodoArranqueHabilitado('agentes')) return;
-  return refrescarSaldoAgente();
+  if(Date.now() - (window._fichasAgenteLeidasEn || 0) < FICHAS_FRESCAS_MS) return;
+  if(!nodoAgentesEnCalma(AGENTES_CALMA_MS)) return;
+  return refrescarSaldoAgente({ fondo:true });
 }
 if(enElectron){
-  // Refresca el saldo del agente cada 60 segundos
+  // Se fija cada 60 segundos si hace falta leer las fichas
   setInterval(_saldoAgenteSiToca, 60000);
   setTimeout(_saldoAgenteSiToca, 4000); // 4s después del load inicial
 }
@@ -165,7 +215,7 @@ function _wdParseMontoAR(s){
 // Estos DOS valores representan LO MISMO desde dos sistemas → deben matchear siempre.
 // Las billeteras MP son cash, no fichas — no entran acá.
 async function _watchdogLeer(){
-  let drexFichas = null, chuniorFichas = null;
+  let drexFichas = null, chuniorFichas = null, cedida = false;   // cedida: había (o entró) una operación, no se leyó
   // Si el panel YA sabe que no hay sesión, la cola cancela la lectura de abajo sin tocar Agentes y
   // r queda vacío: el poll caía en «Sin lectura de Drex» en vez de en la rama que abre el login, y
   // como nada más lo detectaba, quedaba encerrado ahí para siempre. Se arranca sabiéndolo.
@@ -179,19 +229,33 @@ async function _watchdogLeer(){
     const _colaOcupada = !!(window._drexCola && (window._drexCola.activo || window._drexCola.pendientes > 0));
     if(window.ctrlElectron?.drexAutomation && !_colaOcupada){
       const _wdHealth = window.NodoSalud?.begin('WORKERS');
-      const r = await _drexEncolar('obtenerSaldoAgente(watchdog)', function(){
-        return window.ctrlElectron.drexAutomation('obtenerSaldoAgente');
-      }, { silencioso:true });   // tarea de fondo: no molesta al operador con toasts
+      const r = await _drexEncolar('obtenerSaldoAgente(watchdog)', async function(){
+        const s = await window.ctrlElectron.drexAutomation('obtenerSaldoAgente');
+        // Drex contestó pero sin número: se saca de Reporte de carga y descarga. Con la página bloqueada o sin
+        // sesión no, sería otra recarga al pedo.
+        const back = String((window._agentBackendState && window._agentBackendState.backend) || '').toLowerCase();
+        if(s && s.motivo === 'CEDIDA') return s;
+        if(back === 'casinodrex' && s && !s.needsLogin && !s.pageError && !(s.balance && /\d/.test(s.balance.raw || ''))){
+          if(window._drexCola.activo && window._drexCola.activo.soltada) return DREX_CEDIDA;   // entró una operación: no se abre otra pantalla
+          const m = await window.ctrlElectron.drexAutomation('leerMovimientosCredito', { desdeMs: Date.now() });
+          if(m && ((m.ok && m.balance) || m.motivo === 'CEDIDA')) return m;
+          return Object.assign({}, s, { balance: null });
+        }
+        return s;
+      }, { silencioso:true, cede:true });   // tarea de fondo: ni toasts ni hacer esperar a una carga
+      if(r && r.motivo === 'CEDIDA') cedida = true;
       _wdHealth?.record('ALIVE', r ? 'OK' : 'DEGRADED', 'WATCHDOG_POLL');
       try{ window.NodoSalud?.agentes?.('obtenerSaldoAgente', r || { ok:false }, null); }catch(_e){}
       if(r){
         if(r.needsLogin) drexNeedsLogin = true;
-        if(r.balance && typeof r.balance.value === 'number') drexFichas = r.balance.value;
+        if(r.balance && typeof r.balance.value === 'number'){ drexFichas = r.balance.value; void _reportarFichasAgente(r, 'watchdog'); }
       }
     } else if(_colaOcupada){
+      cedida = true;
       console.log('[watchdog] fichas: hay una operación en curso → se saltea esta vuelta');
     }
   } catch(_){}
+  if(cedida) return { cedida, drexFichas:null, chuniorFichas:null, drexNeedsLogin:false, chuniorReachable:true };
   try {
     if(window.chunior){
       const data = await window.chunior.exec(
@@ -270,6 +334,11 @@ async function _watchdogPoll(){
   if(window._revisionFondoCorriendo){ _watchdogTrigger(15000); return; }
 
   const ahora = await _watchdogLeer();
+  if(ahora.cedida){
+    _wdActualizarUI('', '⏸ Operación en curso · próximo check al terminar');
+    _watchdogTrigger(5000);
+    return;
+  }
 
   // ── Recovery Drex: sesión cerrada → modal de login ──────────────────────
   if(ahora.drexNeedsLogin){
@@ -356,6 +425,7 @@ async function _watchdogPoll(){
     setTimeout(async function(){
       const recheck = await _watchdogLeer();
       _watchdog.pendingReconfirm = false;
+      if(recheck.cedida){ _wdActualizarUI('', '⏸ Operación en curso · próximo check al terminar'); _watchdogTrigger(5000); return; }
       if(recheck.drexFichas === null || recheck.chuniorFichas === null){
         _wdActualizarUI('', '⏸ Re-check abortado · sin lectura');
         return;
@@ -397,18 +467,21 @@ function _watchdogIniciar(){
   // así que disparamos el check después de cada operación (ver _watchdogTrigger).
 }
 
-// Trigger debounced: se llama después de cada operación. Espera unos segundos
-// para que Chunior alcance a actualizar su "Saldo Fichas" y después compara.
+// Se llama después de cada operación. Compara cuando Agentes lleva un rato quieto (Juan, 26/12): antes leía a los
+// 1,5 s de cada carga, que es justo cuando el operador acepta la siguiente, y la hacía esperar a que volviera del
+// informe. De paso Chunior ya actualizó su "Saldo Fichas" y no hay que releer por una diferencia pasajera. Si en
+// 5 minutos no hubo un rato quieto, alcanza con un hueco corto: el control no puede quedar sin correr toda una tarde.
 let _watchdogTriggerTimer = null;
+let _watchdogPedidoEn = 0;
 function _watchdogTrigger(delayMs){
-  if(_watchdog.busy > 0){
-    // Si hay otra operación en curso, postergamos
-    clearTimeout(_watchdogTriggerTimer);
-    _watchdogTriggerTimer = setTimeout(function(){ _watchdogTrigger(1500); }, 2000);
-    return;
-  }
+  if(!_watchdogPedidoEn) _watchdogPedidoEn = Date.now();
   clearTimeout(_watchdogTriggerTimer);
-  _watchdogTriggerTimer = setTimeout(_watchdogPoll, delayMs || 3000);
+  _watchdogTriggerTimer = setTimeout(function(){
+    const calma = Date.now() - _watchdogPedidoEn > 5 * 60000 ? 4000 : AGENTES_CALMA_MS;
+    if(!nodoAgentesEnCalma(calma)){ _watchdogTrigger(5000); return; }
+    _watchdogPedidoEn = 0;
+    _watchdogPoll();
+  }, delayMs || 3000);
 }
 
 if(enElectron){

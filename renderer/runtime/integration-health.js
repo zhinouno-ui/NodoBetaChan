@@ -215,6 +215,7 @@
     if(method==='cambiarClave')return 'cambió la clave'+(ultimoAlias?' de '+ultimoAlias:'');
     if(method==='obtenerSaldoAgente')return 'leyó el saldo de la cuenta';
     if(method==='leerMovimientosCredito'){
+      if(r&&r.motivo==='SIN_CARGAS')return 'no hay cargas registradas';
       const n=Array.isArray(r?.filas)?r.filas.length:0,al=a[0]&&a[0].alias;
       return 'leyó '+n+' movimiento'+(n===1?'':'s')+(al?' de '+al:'');
     }
@@ -234,7 +235,7 @@
   }
   function agentes(method,r,err,args){
     const def=AGENTES.find(a=>a[0]===method);
-    if(!def)return false;
+    if(!def||r?.motivo==='CEDIDA')return false;   // la cortó una operación: ni anduvo ni falló
     const ok=!err&&!!r&&r.ok!==false;
     if(method==='buscarUsuario'&&args&&typeof args[0]==='string')ultimoAlias=String(args[0]).trim();
     return accion(sistemaAgentes(),def[1],ok,{motivo:ok?'':motivoAgentes(r,err),prueba:ok?pruebaAgentes(method,args,r):''});

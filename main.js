@@ -30,7 +30,7 @@ try {
 
 // Composition root: domain state and IPC handlers live in main/.
 const path = require('node:path');
-const { app, BrowserWindow, ipcMain, session, shell } = require('electron');
+const { app, BrowserWindow, clipboard, ipcMain, session, shell } = require('electron');
 const { configureEnvironment } = require('./main/config');
 const { createProxyService } = require('./main/proxy');
 const { createAgentBackends } = require('./main/agent-backends');
@@ -47,6 +47,8 @@ const { registerUpdaterIpc } = require('./main/updater');
 const { registerExternalLinksIpc } = require('./main/external-links');
 const { createImageWindowService } = require('./main/image-window');
 const { createCelularesService } = require('./main/celulares');
+const { createEstados } = require('./main/celulares-estados');
+const { createNexoVentana } = require('./main/nexo-ventana');
 const { registerAgentIpc } = require('./main/agent-ipc');
 const { registerOfficeCredentialsIpc } = require('./main/office-credentials');
 const { createDiscordPresence } = require('./main/discord');
@@ -64,8 +66,20 @@ const panel = createPanelWindow({ BrowserWindow, rootDir, icon, logPath: fallasL
 const chunior = createChuniorWindowService({ BrowserWindow, icon, headers, panel, session });
 // Visor de imágenes del chat: ventana aparte y una sola. Se registra solo sus IPC.
 const visorImagen = createImageWindowService({ BrowserWindow, ipcMain, rootDir, icon });
-// Celulares de la oficina (PC del encargado): ventana aparte, sólo si la oficina está prendida en Supabase.
-const celulares = createCelularesService({ BrowserWindow, ipcMain, icon });
+// Celulares: NODO guarda un enlace directo por oficina; ADB y los teléfonos viven en la PC encargada.
+const celulares = createCelularesService({
+  BrowserWindow, ipcMain, icon, userDataPath: app.getPath('userData'),
+  copiarEnLaPc: (texto) => clipboard.writeText(texto),
+  areaUtil: () => { try { return require('electron').screen.getPrimaryDisplay().workArea; } catch (_e) { return null; } },
+  // Los Estados de WhatsApp corren en esta PC, en un proceso aparte y sólo mientras la ventana está abierta.
+  estados: createEstados({ utilityProcess: require('electron').utilityProcess, userDataPath: app.getPath('userData') }),
+  onServidorCaido: (pcCodigo) => {
+    const w = panel.current;
+    if (w && !w.isDestroyed()) w.webContents.send('celulares:servidor-caido', { pcCodigo });
+  }
+});
+// NEXO, el apartado de revisión: otra ventana, sólo donde la oficina lo tiene prendido.
+createNexoVentana({ BrowserWindow, ipcMain, dialog: require('electron').dialog, shell, rootDir, icon: path.join(rootDir, 'icons', 'nexo.png'), userDataPath: app.getPath('userData'), panel, celulares });
 const automationRequests = createRequestRegistry();
 const verificationRequests = createRequestRegistry();
 const agents = createAgentWindowService({ BrowserWindow, icon, partition: proxy.partition, backends, headers, requests: automationRequests });

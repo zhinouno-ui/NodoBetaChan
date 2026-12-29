@@ -31,6 +31,8 @@ button:disabled { opacity: .45; cursor: default; filter: none; }
 .cel .botones button { flex: 1; }
 button.wsp { background: #1f3d2c; border-color: #25d366; color: #d9fbe6; font-weight: 700; }
 button.wsp:hover { background: #24503a; }
+button.billetera { background: #10283f; border-color: #3b9eff; color: #dbeeff; font-weight: 700; }
+button.billetera:hover { background: #163552; }
 .vacio { color: var(--suave); padding: 18px; border: 1px dashed var(--borde); border-radius: 12px; }
 .caja { background: var(--tarjeta); border: 1px solid var(--borde); border-radius: 14px; padding: 16px; }
 .enlace { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 0; border-top: 1px solid var(--borde); }
@@ -40,6 +42,23 @@ button.wsp:hover { background: #24503a; }
 input.texto, select { font: inherit; background: #121513; color: var(--texto); border: 1px solid var(--borde); border-radius: 8px; padding: 7px 9px; width: 100%; }
 .nota { color: var(--suave); font-size: 13px; margin: 6px 0 0; }
 .acciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.alta-perfil { margin-top: 0; }
+.alta-perfil input { flex: 1 1 280px; max-width: 420px; }
+.perfil { border-top: 1px solid var(--borde); padding: 14px 0 4px; margin-top: 12px; }
+.perfil-cabecera { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.perfil-cabecera strong { font-size: 17px; }
+.perfil .enlace:first-child { border-top: 0; }
+.enlace.recomendado { margin: 6px 0; padding: 12px; border: 1px solid rgba(52, 211, 153, .35); border-radius: 12px; background: rgba(52, 211, 153, .06); }
+.enlace.recomendado .etiqueta { color: var(--verde-claro); font-weight: 700; }
+.perfil-acciones { margin: 8px 0 0; }
+.compatibilidad { margin-top: 14px; border-top: 1px solid var(--borde); padding-top: 12px; }
+.compatibilidad summary { cursor: pointer; color: var(--suave); }
+.compatibilidad .nota { margin-top: 8px; }
+.separador { border: 0; border-top: 1px solid var(--borde); margin: 16px 0; }
+.codigo-pareja { max-width: 155px; }
+.puerto-depuracion { max-width: 220px; }
+.asignacion { display: grid; gap: 4px; color: var(--suave); font-size: 12px; }
+.asignacion select { min-width: 0; color: var(--texto); font-size: 14px; }
 .aviso-flotante { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #222b26; border: 1px solid var(--borde); padding: 10px 16px; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
 
 /* Celulares | Estados de WhatsApp (la galería de flyers, en /estados/). */

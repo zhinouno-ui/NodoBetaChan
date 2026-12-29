@@ -55,9 +55,18 @@
     return name && !['PANEL','OPERADOR'].includes(upper(name)) ? 'Operador · ' + name : 'Operador';
   }
   function className(message){ return { USUARIO:'user', OPERADOR:'op', BOT:'bot', SISTEMA:'system' }[role(message)]; }
+  // La hora en segundos. La misma fecha llega escrita distinto según de dónde venga ("…T12:41:02.123Z" del Portal,
+  // "… 12:41:02.123+00" de la base): comparando el texto, el mismo mensaje salía dos veces (Juan, 16/12).
+  function segundo(value){
+    let s = String(value || '').trim();
+    if(/^\d{4}-\d{2}-\d{2} /.test(s)) s = s.replace(' ', 'T');
+    s = s.replace(/([+-]\d{2})$/, '$1:00');
+    const t = Date.parse(s);
+    return Number.isFinite(t) ? String(Math.floor(t / 1000)) : String(value || '');
+  }
   function key(message){
     const m = normalize(message);
-    return [role(m), m.fecha, m.mensaje, m.imagen_url || ''].join('|');
+    return [role(m), segundo(m.fecha), m.mensaje, m.imagen_url || ''].join('|');
   }
   // Textos que el sistema puso en boca del jugador: una solicitud sin mensaje se rellenaba con esto
   // y quedaba guardado en el hilo con origen USUARIO. El jugador nunca lo escribió (D-130).
@@ -139,6 +148,9 @@
   // NODO o un operador). Así se distingue de un vistazo lo que espera respuesta de lo que ya se contestó solo.
   function preview(message){
     const quien = role(message);
+    // El pedido que arma el asistente: en la lista va de qué se trata, no "Pido hablar con mi cajero. Tema: …".
+    const pedido = quien === 'USUARIO' ? resumenAsistente(message) : null;
+    if(pedido && pedido.tema) return '🙋 ' + pedido.tema.charAt(0).toUpperCase() + pedido.tema.slice(1) + (pedido.pide ? ' · ' + pedido.pide : '');
     const texto = visibleText(message).replace(/\[Botón: [^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
     if(quien === 'BOT') return '🤖 ' + texto;
     if(quien === 'OPERADOR' || quien === 'SISTEMA') return '↩ ' + texto;
@@ -151,7 +163,13 @@
     const text = String(message?.mensaje ?? message?.MENSAJE ?? '');
     if(!/^\s*Pido hablar con mi cajero/i.test(text)) return null;
     const tema = ((text.match(/Tema:\s*([^\n]+?)\.?\s*(?:\n|$)/i) || [])[1] || '').trim();
-    const out = { tema, eligio: '', operaciones: [], enCurso: '', resto: '' };
+    const out = { tema, eligio: '', operaciones: [], enCurso: '', quePaso: null, pide: '', clave: '', antes: '', ultimo: null, explicado: '', otroUsuario: '', resto: '' };
+    // "retiro de $20.000 del 26/12 10:12, no salió: tenía 0 fichas… · titular X · pedido 662151"
+    const hecho = valor => {
+      const partes = valor.split(' · ').map(x => x.trim()).filter(Boolean);
+      const pedido = ((partes.find(p => /^pedido\s+\d+$/i.test(p)) || '').match(/\d+/) || [''])[0];
+      return { texto: partes[0] || '', detalle: partes.slice(1).filter(p => !/^pedido\s+\d+$/i.test(p)), pedido, tipo: /^retiro/i.test(partes[0]) ? 'RETIRO' : /^carga/i.test(partes[0]) ? 'CARGA' : '' };
+    };
     const resto = [];
     text.split(/\n/).slice(1).forEach(linea => {
       const l = linea.trim();
@@ -159,6 +177,17 @@
       let m;
       if((m = l.match(/^·\s*Eligió:\s*(.+)$/i))) { out.eligio = m[1].trim(); return; }
       if((m = l.match(/^·\s*En curso:\s*(.+)$/i))) { out.enCurso = m[1].trim(); return; }
+      // Desde el 26/12: qué pasó, qué pide, qué hubo antes y qué ya se le explicó.
+      if((m = l.match(/^·\s*Qué pasó:\s*(.+)$/i))) { out.quePaso = hecho(m[1]); return; }
+      if((m = l.match(/^·\s*Lo último:\s*(.+)$/i))) { out.ultimo = hecho(m[1]); return; }
+      if((m = l.match(/^·\s*Clave:\s*(.+)$/i))) { out.clave = m[1].trim(); return; }
+      if((m = l.match(/^·\s*Antes:\s*(.+)$/i))) { out.antes = m[1].trim(); return; }
+      if((m = l.match(/^·\s*Ya le expliqué:\s*(.+)$/i))) { out.explicado = m[1].trim(); return; }
+      if((m = l.match(/^·\s*Pide:\s*(.+)$/i))) {
+        out.pide = m[1].trim();
+        out.otroUsuario = (out.pide.match(/entra con el usuario ([^\s<>:]{3,40}): ver si las fichas/i) || [])[1] || '';
+        return;
+      }
       if((m = l.match(/^·\s*(Última carga|Último retiro):\s*(.+)$/i))){
         const partes = m[2].split('·').map(x => x.trim()).filter(Boolean);
         const pedido = ((partes.find(p => /^pedido\s+\d+/i.test(p)) || '').match(/\d+/) || [''])[0];
@@ -171,5 +200,44 @@
     out.resto = resto.join(' ');
     return out;
   }
-  return Object.freeze({ role, normalize, author, className, key, isFiller, sinCopias, chatVigente, escritor, chatsDeLaConsulta, merge, visibleText, preview, resumenAsistente });
+  // Una conversación por jugador en la lista (Juan, 16 y 17/12: "el chat permanece igual", el mismo jugador dos veces).
+  // El Portal abre otra conversación cuando el jugador entra desde otro teléfono o borra los datos; el servidor
+  // cierra la anterior salvo que tenga un mensaje suyo sin contestar, y esa no puede perderse. Acá las abiertas
+  // del mismo jugador en la misma oficina son UNA fila: se ven todos los mensajes juntos y se le escribe a la más
+  // nueva, que es la que tiene el Portal. Las conversaciones del canal nuevo son las únicas que se juntan.
+  function unaPorJugador(tickets){
+    const out = [], posicion = new Map();
+    const cuando = v => { const t = Date.parse(String(v || '')); return Number.isFinite(t) ? t : 0; };
+    const idsDe = t => (Array.isArray(t._chatIds) && t._chatIds.length ? t._chatIds : [t._chatId]).map(String).filter(Boolean);
+    for(const t of tickets || []){
+      if(!t || t._beta !== true || t.cerrado){ out.push(t); continue; }
+      const k = String(t._betaPc || '') + '|' + upper(t.usuario);
+      if(!posicion.has(k)){ posicion.set(k, out.length); out.push(Object.assign({}, t, { _chatIds: idsDe(t) })); continue; }
+      const i = posicion.get(k), ya = out[i];
+      const nueva = Number(t._sesionId || 0) > Number(ya._sesionId || 0) ? t : ya;
+      const vieja = nueva === t ? ya : t;
+      const reciente = cuando(t.fecha) > cuando(ya.fecha) ? t : ya;
+      const items = [], vistos = new Set();
+      for(const s of (ya.items || []).concat(t.items || [])){
+        const id = String(s?.ID || s?.SOLICITUD_ID || s?.id || '');
+        if(id && vistos.has(id)) continue;
+        if(id) vistos.add(id);
+        items.push(s);
+      }
+      const unido = Object.assign({}, vieja, nueva, {
+        _chatIds: [...new Set([String(nueva._chatId || '')].concat(idsDe(nueva), idsDe(vieja)).filter(Boolean))],
+        fecha: reciente.fecha, mensaje: reciente.mensaje, last: reciente.last, thread: reciente.thread,
+        accepted: !!(ya.accepted || t.accepted),
+        items,
+        _legacyOwner: !!(ya._legacyOwner || t._legacyOwner),
+        masterId: nueva.masterId || vieja.masterId || null,
+        solicitudId: nueva.solicitudId || vieja.solicitudId || ''
+      });
+      const a = ya._unreadServidor, b = t._unreadServidor;
+      if(Number.isSafeInteger(a) || Number.isSafeInteger(b)) unido._unreadServidor = (Number.isSafeInteger(a) ? a : 0) + (Number.isSafeInteger(b) ? b : 0);
+      out[i] = unido;
+    }
+    return out;
+  }
+  return Object.freeze({ role, normalize, author, className, key, isFiller, sinCopias, chatVigente, escritor, chatsDeLaConsulta, merge, visibleText, preview, resumenAsistente, unaPorJugador });
 });

@@ -95,8 +95,9 @@ const api = {};
       }
 
       // ── 2 · CBU repetido ──────────────────────────────────────────────
+      // opts.sinCbu: el cruce nuevo de cuentas de cobro ya contestó y se muestra él (renderer/portal/cobro-cruce.js).
       const cuentas = Number(a.cbu_cuentas||0);
-      if(cuentas >= 2){
+      if(cuentas >= 2 && !opts.sinCbu){
         const rojo  = cuentas >= _ALERTA_CBU_ROJO;
         const otras = cuentas - 1;
         let txt = '🔗 <b>CBU COMPARTIDO</b> · '+otras+' cuenta'+(otras===1?'':'s')+' más cobra'+(otras===1?'':'n')+' a este CBU';

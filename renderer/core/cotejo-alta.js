@@ -371,6 +371,10 @@ async function ejecutarVincular(usuario, telefono, desdeChat, opts){
 // El teléfono SIEMPRE se pre-carga (es el que ingresó en el portal → así el vínculo queda tel↔usuario REAL).
 function abrirModalVincular(usuarioSugerido, telefono, prefill, desdeChat){
   usuarioSugerido=String(usuarioSugerido||"").replace(/^alta-/i,"").trim(); telefono=String(telefono||"").trim();
+  // 549, 54 o 0 adelante son prefijos de marcado: si al sacarlos quedan los 10 dígitos, el número
+  // se escribe así de entrada. Había una sola respuesta correcta y el cartel la preguntaba con un
+  // "⚠ tiene 13 dígitos" y un botón "usar este" (Juan, 21/12).
+  { const t10=_altaNormTel(telefono); if(t10.length===10) telefono=t10; }
   // Guardamos lo que DECLARÓ el cliente: si el operador todavía no escribió el usuario real, el
   // cotejo igual verifica ese alias por su cuenta (antes, con el campo vacío, no se cotejaba nada).
   window.__altaUsuarioDeclarado = usuarioSugerido;
@@ -391,7 +395,8 @@ function abrirModalVincular(usuarioSugerido, telefono, prefill, desdeChat){
      <div id="altaPrevalBox" style="margin-top:8px"></div>`,
     async function(){
       const u=String((document.getElementById("vincUsuarioInp")||{}).value||"").trim();
-      const tel=String((document.getElementById("vincTelInp")||{}).value||"").trim();
+      const telCrudo=String((document.getElementById("vincTelInp")||{}).value||"").trim();
+      const t10=_altaNormTel(telCrudo), tel = t10.length===10 ? t10 : telCrudo;
       if(!u){ toast("Completá el usuario que creaste","red"); return; }
       if(!tel){ toast("Completá el teléfono","red"); return; }
       cerrarModal();
@@ -831,7 +836,12 @@ async function _altaTelRender(){
   const box=document.getElementById('altaTelBox'); if(!box) return;
   const usr=String((document.getElementById('vincUsuarioInp')||{}).value||'').trim()
          || String(window.__altaUsuarioDeclarado||'').trim();
-  const tel=String((document.getElementById('vincTelInp')||{}).value||'').replace(/\D/g,'');
+  const inpTel=document.getElementById('vincTelInp');
+  const crudo=String((inpTel||{}).value||'').replace(/\D/g,'');
+  // Con el prefijo de marcado adelante (549…) el número es el mismo: se corrige solo en el campo y
+  // no se avisa nada. El aviso de dígitos queda para cuando de verdad sobran o faltan.
+  const t10=_altaNormTel(crudo), tel = t10.length===10 ? t10 : crudo;
+  if(inpTel && tel!==crudo){ inpTel.value=tel; try{ _altaCotejoTrigger(); }catch(_e){} }
   if(!usr){ box.innerHTML=''; return; }
   const marca=usr+'|'+tel;
   if(box.__ultima===marca) return;
@@ -878,6 +888,21 @@ window.crmUsarTel = function(t){
   try{ toast('Teléfono cambiado a '+t,'green'); }catch(_e){}
 };
 
+// Lo que se sabe de un teléfono: sus otras cuentas, si ya cobró el bono de primer ingreso y quién más cobra en su cuenta. Una
+// sola consulta para crear, validar y Jugadores (Juan, 29/12: "la creación de usuario verifica y coteja… antes que hacerlo 3 veces").
+async function _altaAntecedentes(tel, usr){
+  const pc=(typeof pcOperativa!=='undefined'?pcOperativa:'')||window.pcOperativa||'';
+  const { data, error } = typeof window.nodoPrevalidarConsultar==='function'
+    ? await window.nodoPrevalidarConsultar(tel, usr||null, pc)
+    : await supabaseClient.rpc('panel_prevalidar_usuario',{
+        p_secret: window.PANEL_DATA_SECRET,
+        p_pc_codigo: pc,
+        p_telefono: tel, p_usuario: usr||null });
+  if(error) throw new Error(error.message||'');
+  if(!data || data.ok===false) throw new Error((data&&data.error)||'sin datos');
+  return data;
+}
+window.nodoAntecedentes = _altaAntecedentes;
 async function _altaPrevalRender(){
   const box=document.getElementById('altaPrevalBox'); if(!box) return;
   const tel=String((document.getElementById('vincTelInp')||{}).value||'').trim();
@@ -888,16 +913,8 @@ async function _altaPrevalRender(){
   box.__ultima=marca;
   box.innerHTML='<div class="small" style="color:#8b949e">Chequeando antecedentes…</div>';
   try{
-    const pc=(typeof pcOperativa!=='undefined'?pcOperativa:'')||window.pcOperativa||'';
-    const { data, error } = typeof window.nodoPrevalidarConsultar==='function'
-      ? await window.nodoPrevalidarConsultar(tel, usr||null, pc)
-      : await supabaseClient.rpc('panel_prevalidar_usuario',{
-          p_secret: window.PANEL_DATA_SECRET,
-          p_pc_codigo: pc,
-          p_telefono: tel, p_usuario: usr||null });
+    const data = await _altaAntecedentes(tel, usr);
     if(box.__ultima!==marca) return;           // el operador siguió escribiendo
-    if(error) throw new Error(error.message||'');
-    if(data && data.ok===false) throw new Error(data.error||'');
     const v=String(data.veredicto||'').toUpperCase();
     if(v==='LIBRE'){
       box.innerHTML='<div style="border-left:3px solid #12b76a;padding:3px 0 3px 10px">'
@@ -905,20 +922,41 @@ async function _altaPrevalRender(){
         +'<div class="small" style="color:#8b949e">Ese teléfono no figura. Podés validar tranquilo.</div></div>';
       return;
     }
-    const col = v==='YA_EXISTE' ? '#f5c518' : '#f04438';
-    const tit = v==='YA_EXISTE' ? 'ESE TELÉFONO YA TIENE CUENTA' : 'REVISAR ANTES DE VALIDAR';
+    // Este cartel VALIDA una cuenta, no la crea. Los motivos del servidor están escritos para antes de
+    // crear: "ya existe, no lo crees", "ese teléfono ya tiene N usuarios, validá el que tiene", "ya
+    // cobró el bono, uno nuevo volvería a cobrarlo". Con el usuario escrito siendo el de ese teléfono
+    // eso es justo lo que se está haciendo, y salía en ALTO debajo de un COINCIDEN verde (Juan, 21/12).
+    // "Ya existe" no aplica nunca acá (para validar, la cuenta tiene que existir). Las cuentas marcadas
+    // DUPLICADO ya se resolvieron: no se cuentan, igual que en el cotejo de arriba.
+    const _txt = m => String(m.detalle||m.texto||m.motivo||'');
+    const uN = _altaNormU(usr);
+    const cuentas = data.cuentas||[];
+    const vivas = cuentas.filter(c=>String(c.estado||'').toUpperCase()!=='DUPLICADO');
+    const esSuya = !!uN && vivas.some(c=>_altaNormU(c.usuario)===uN);
+    const motivos = (data.motivos||[]).filter(m=>!/ya existe/i.test(_txt(m))).map(m=>{
+      const t=_txt(m);
+      if(/ya tiene \d+ usuario/i.test(t)){
+        if(esSuya || !vivas.length) return null;
+        return Object.assign({}, m, { detalle:'Ese teléfono ya tiene '+vivas.length+' usuario(s) en esta oficina. Validá el que tiene en vez de crear otro.' });
+      }
+      if(/bono/i.test(t) && esSuya) return null;
+      return m;
+    }).filter(Boolean);
+    if(!motivos.length){ box.innerHTML=''; return; }
+    const col = (v==='YA_EXISTE' && !esSuya) ? '#f5c518' : '#f04438';
+    const tit = (v==='YA_EXISTE' && !esSuya) ? 'ESE TELÉFONO YA TIENE CUENTA' : 'REVISAR ANTES DE VALIDAR';
     box.innerHTML =
       `<div style="border:1px solid ${col}55;background:${col}12;border-radius:7px;padding:9px 11px">
          <b style="color:${col};font-size:12.5px">⚠ ${tit}</b>`
-      + (data.motivos||[]).map(m=>{
+      + motivos.map(m=>{
           const n=String(m.nivel||m.gravedad||'').toUpperCase();
           const c=n==='ALTO'?'#f04438':(n==='MEDIO'?'#f5c518':'#8b949e');
           return `<div class="small" style="color:#c9d1d9;margin-top:4px">
                     <b style="color:${c}">${escapeHtml(n||'INFO')}</b> · ${escapeHtml(m.detalle||m.texto||m.motivo||'')}</div>`;
         }).join('')
-      + ((data.cuentas||[]).length
+      + (vivas.length
           ? '<div class="small" style="color:#8b949e;margin-top:5px">Cuentas: '
-            + (data.cuentas||[]).map(x=>'<b style="color:#e6edf3">'+escapeHtml(x.usuario||x)+'</b>').join(' · ')+'</div>'
+            + vivas.map(x=>'<b style="color:#e6edf3">'+escapeHtml(x.usuario||x)+'</b>').join(' · ')+'</div>'
           : '')
       + '<div class="small" style="color:#5a6474;margin-top:5px">Esto informa, no traba: si igual corresponde, validá.</div></div>';
   }catch(e){

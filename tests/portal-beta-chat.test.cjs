@@ -52,7 +52,7 @@ function harness(handler=async()=>beta()){
   };
   vm.createContext(ctx);
   vm.runInContext(block,ctx);
-  for(const name of ['chatAgregar','chatMessageRole','chatHelpMessage','claveDelMensaje','sinAsteriscos','renderClaveNuevaHtml','datosAltaDelMensaje','renderDatosAltaHtml','addMsg','savePortalThreadSeen','threadKey','renderThreadMsg','portalChatRenderLegacy','incomingOperatorMsg'])vm.runInContext(fn(name),ctx);
+  for(const name of ['chatAgregar','chatMessageRole','chatHelpMessage','pedidoPersonaHtml','claveDelMensaje','sinAsteriscos','renderClaveNuevaHtml','datosAltaDelMensaje','renderDatosAltaHtml','addMsg','savePortalThreadSeen','mensajeViejo','threadKey','renderThreadMsg','portalChatRenderLegacy','incomingOperatorMsg'])vm.runInContext(fn(name),ctx);
   return {ctx,calls,elements,intervals,messages:()=>elements.get('messages').children.filter(n=>n.className.startsWith('msg ')),ticks:()=>elements.get('messages').children.filter(n=>n.tick).map(n=>n.tick.textContent)};
 }
 test('beta resuelta y dos entradas de arranque comparten un timer y un vuelo',async()=>{
@@ -102,12 +102,12 @@ test('con NODO en el canal nuevo la copia del hilo viejo no se muestra, y lo que
   await h.ctx.pollPortalThread();assert.equal(h.messages().length,4);
 });
 test('al cerrarse el chat lo conversado se queda, sin repetirse ni contar como nuevo',async()=>{
-  let cerrado=false;
+  let cerrado=false;const hace=min=>new Date(Date.now()-min*60000).toISOString();   // lo de más de un día no avisa
   const h=harness(async name=>{
     if(name==='landing_portal_chat_thread_get')return {data:{chat_thread:[
-      {origen:'USUARIO',mensaje:'igual',fecha:'2026-10-25T12:00:00Z'},
-      {origen:'OPERADOR',operador:'Ana',mensaje:'te contesto',fecha:'2026-10-25T12:00:01Z'},
-      {origen:'OPERADOR',operador:'Ana',mensaje:'tu solicitud fue rechazada',fecha:'2026-10-25T12:00:02Z'}]}};
+      {origen:'USUARIO',mensaje:'igual',fecha:hace(3)},
+      {origen:'OPERADOR',operador:'Ana',mensaje:'te contesto',fecha:hace(2)},
+      {origen:'OPERADOR',operador:'Ana',mensaje:'tu solicitud fue rechazada',fecha:hace(1)}]}};
     if(cerrado)return {error:{code:'42501',message:'BETA_CHAT_NOT_AUTHORIZED'}};
     return beta([message(1),message(2,{tipo_emisor:'OPERADOR',emisor:'OPERADOR',mensaje:'te contesto'})]);
   });

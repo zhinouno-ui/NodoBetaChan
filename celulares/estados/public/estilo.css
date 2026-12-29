@@ -356,3 +356,60 @@ input[type="date"] { background: #1a1f1c; color: inherit; border: 1px solid #2e3
 .tarjeta.aprobar .cuerpo b { overflow-wrap: anywhere; }
 .botones-aprobar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .estado-galeria .btn { margin-left: auto; }
+
+/* ---------- adentro de NODO: los celulares con los flyers del turno (telefonos.js) ---------- */
+.cuenta-cel { display: flex; gap: 6px; margin-left: auto; }
+.cuenta-cel:empty { display: none; }
+.cuenta-cel + .sel-linea { margin-left: 0; }
+.cuenta { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--alerta); color: #1a1206; font-size: 11px; font-weight: 800; }
+.buscar-cel { width: 180px !important; }
+input[type="search"] { min-height: 34px; padding: 6px 10px; border-radius: var(--radio-s); border: 1px solid var(--borde); background: var(--sup); }
+.celulares-estados { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.cel { grid-template-columns: minmax(0, 1fr); padding: 12px; gap: 8px; align-content: start; }
+.cel > header { flex-wrap: nowrap; align-items: center; gap: 8px; min-height: 32px; }
+.cel > header h3 { flex: 1; min-width: 0; line-height: 1.2; overflow-wrap: anywhere; }
+.cel .enlace, .celulares-otros .enlace { border: 0; background: none; padding: 4px 0; color: var(--acento); font-size: 13px; font-weight: 650; cursor: pointer; white-space: nowrap; }
+.cel .enlace:hover, .celulares-otros .enlace:hover { text-decoration: underline; }
+.cel .tira { flex-wrap: wrap; align-items: flex-start; min-height: 104px; }
+.cel .tira:empty { display: none; }
+.cel .tira .mini, .cel .tira .mas-foto { width: 58px; aspect-ratio: 9 / 16; }
+.cel .tira.muchas .mini, .cel .tira.muchas .mas-foto { width: 48px; }
+.cel.apagado .tira { opacity: .65; }
+.cel.publicado { border-color: color-mix(in srgb, var(--ok) 45%, var(--borde)); }
+.cel > footer { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.cel > footer p { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.35; color: var(--txt2); }
+.cel > footer p svg { vertical-align: -4px; }
+.cel > footer p.bien { color: var(--ok); font-weight: 650; }
+.cel > footer p.mal { color: var(--peligro); }
+.cel > footer p.atento { color: var(--txt); }
+.cel .otro { justify-content: flex-end; margin-top: -6px; }
+.celulares-otros { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; }
+.celulares-otros .item { flex-wrap: nowrap; padding: 6px 12px; }
+.celulares-otros .cuerpo { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pie-cel { padding-top: 4px; }
+.primera { justify-items: start; }
+.elegir-cel { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px 16px; }
+.elegir-cel label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.elegir-cel input[type="checkbox"] { accent-color: var(--acento); }
+
+/* Las billeteras de Chunior: cuál es de quién y en qué celular se abre */
+.billeteras { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
+.billeteras h2 { flex-basis: 100%; }
+.billeteras .btn { align-self: center; }
+.bil { display: grid; grid-template-columns: auto auto; gap: 0 8px; align-items: center; justify-content: start; padding: 7px 12px; border: 1px solid var(--borde); border-radius: var(--radio-s); background: var(--sup); text-align: left; cursor: pointer; max-width: 300px; }
+.bil:hover { border-color: var(--acento); }
+.bil b, .bil small, .bil em { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.bil small { grid-column: 1; color: var(--txt2); font-size: 12.5px; }
+.bil em { grid-column: 2; grid-row: 2; font-style: normal; font-size: 12.5px; font-weight: 650; color: var(--acento); }
+.cel > header .quien { flex: 1; min-width: 0; }
+.cel > header .quien small, .celulares-otros .cuerpo small { display: block; font-size: 12.5px; font-weight: 400; color: var(--txt2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bil-tabla { display: grid; gap: 8px; max-height: 60vh; overflow: auto; }
+.bil-tabla label { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 12px; align-items: center; }
+.bil-tabla small { display: block; color: var(--txt2); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Una carpeta por día */
+.dias-carpeta { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.dias-carpeta li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 10px; border: 1px solid var(--borde); border-radius: var(--radio-s); }
+.dias-carpeta .nombre { border: 0; background: none; padding: 4px 0; font-weight: 650; cursor: pointer; text-align: left; }
+.dias-carpeta .nombre:hover { text-decoration: underline; }
+.dias-carpeta .espacio { flex: 1; }

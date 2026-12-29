@@ -45,7 +45,16 @@ window.cotejoSnapshot = async function(){
   const iniMs = _cotejoInicioTurnoMs(ts);
   // Billetera ERROR: billetera REAL de Chunior donde se DECLARAN las faltas ("enviar a error" =
   // transferencia contable hacia ella). No tiene banco → NO se declara en la ciega.
-  const bilError=(billeteras||[]).find(function(b){ return b.CHUNIOR_UID && /error/i.test(String(b.NOMBRE_VISIBLE||'')); })||null;
+  let bilError=(billeteras||[]).find(function(b){ return b.CHUNIOR_UID && /error/i.test(String(b.NOMBRE_VISIBLE||'')); })||null;
+  // Si la billetera ERROR no está en NODO (EYF: "F Error" sólo existe en Chunior, no mueve fichas), se busca
+  // entre las cuentas de "Movimiento entre billeteras" de Chunior, que es donde se declara la falta.
+  if(!bilError && typeof leerCuentasInternasChunior === 'function'){
+    try{
+      const rc = await leerCuentasInternasChunior();
+      const ce = rc && rc.ok ? rc.cuentas.find(function(c){ return /error/i.test(String(c.nombre||'')); }) : null;
+      if(ce) bilError = { ID_BILLETERA:'chunior-'+ce.uid, CHUNIOR_UID:ce.uid, NOMBRE_VISIBLE:ce.nombre, SALDO:0 };
+    }catch(_e){}
+  }
   const saldos = (billeteras||[]).filter(function(b){
     return b.CHUNIOR_UID && (!bilError || String(b.ID_BILLETERA)!==String(bilError.ID_BILLETERA));
   }).map(function(b){

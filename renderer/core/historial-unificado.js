@@ -969,13 +969,116 @@ async function reincluirRetiroBlacklist(historialId){
   renderHistorialUnificado();
 }
 
-// Modal de la Blacklist 24hs — TODOS los usuarios con retiro en las últimas 24hs (todas las
-// oficinas, sin filtrar por pcOperativa: buscamos reincidencia CRUZADA entre oficinas), agrupados
-// y ordenados por reincidencia. Adoptado del NODO hermano (2026-07-02).
-async function mostrarBlacklist24h(dias, diaISO){
+// Modal de la Blacklist (adoptado del NODO hermano, 2026-07-02). Juan, 16/12: ya puede quedar cerrada a la propia
+// oficina (las otras se suman con una casilla), con buscador de usuario o titular, filtro por turno, y "la misma
+// persona desde varios usuarios": los que cobraron a la misma cuenta o a nombre del mismo titular. Con el nombre
+// igual NODO lo da por seguro; si sólo se parece (una palabra de más, una o dos letras distintas) lo muestra igual,
+// marcado como duda, para que decida el operador.
+var _BL_TURNOS = { todos:null, manana:[6,14], tarde:[14,22], noche:[22,6] };
+function _blEnTurno(ms, turno){
+  const t = _BL_TURNOS[turno]; if(!t) return true;
+  const h = new Date(ms).getHours();
+  return t[0] < t[1] ? (h >= t[0] && h < t[1]) : (h >= t[0] || h < t[1]);
+}
+// Palabras del titular sin tildes ni conectores ("de", "la", "del").
+function _blPalabras(t){ return _bl24Norm(t).replace(/[^a-z ]/g,' ').split(' ').filter(function(p){ return p.length > 2 && !/^(del|las|los)$/.test(p); }); }
+function _blDistancia(a, b){
+  if(Math.abs(a.length - b.length) > 2) return 3;
+  let prev = []; for(let j = 0; j <= b.length; j++) prev[j] = j;
+  for(let i = 1; i <= a.length; i++){
+    const cur = [i];
+    for(let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j-1] + 1, prev[j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+// ¿Dos titulares son la misma persona? 'seguro' = las mismas palabras en cualquier orden; 'duda' = se parecen
+// (todas las de uno están en el otro, o difieren en una o dos letras); null = no.
+function _blMismoTitular(a, b){
+  const pa = _blPalabras(a), pb = _blPalabras(b);
+  if(pa.length < 2 || pb.length < 2) return null;
+  const ka = pa.slice().sort().join(' '), kb = pb.slice().sort().join(' ');
+  if(ka === kb) return 'seguro';
+  const sa = new Set(pa), sb = new Set(pb);
+  let comunes = 0; sa.forEach(function(p){ if(sb.has(p)) comunes++; });
+  if(comunes >= 2 && (comunes === sa.size || comunes === sb.size)) return 'duda';
+  if(ka.length >= 8 && _blDistancia(ka, kb) <= 2) return 'duda';
+  return null;
+}
+// Junta a los usuarios que cobraron a la misma cuenta o al mismo titular.
+// → [{ usuarios:[{usuario,veces}], titulares:[], cuentas:[], seguro, cruces, retiros:[] }] (sólo grupos de 2+ usuarios)
+function _blMismaPersona(retiros){
+  const padre = {};
+  const raiz = function(x){ while(padre[x] !== x){ padre[x] = padre[padre[x]]; x = padre[x]; } return x; };
+  const unir = function(a, b){ a = raiz(a); b = raiz(b); if(a !== b) padre[b] = a; };
+  const porClave = {}, titDe = {}, dueno = {};
+  retiros.forEach(function(r){
+    const u = String(r.usuario||'').toLowerCase(); if(!u) return;
+    if(!(u in padre)) padre[u] = u;
+    const x = _bl24DeNotas(r.notas);
+    r._tit = String(x.titular||'').trim(); r._dest = _bl24Destino(x.destino);
+    if(r._dest){ const k = 'd:' + r._dest; if(porClave[k]) unir(porClave[k], u); else porClave[k] = u; }
+    const pal = _blPalabras(r._tit);
+    if(pal.length >= 2){
+      const kt = pal.slice().sort().join(' '); r._kt = kt;
+      if(!titDe[kt]) titDe[kt] = r._tit;
+      if(dueno[kt]) unir(dueno[kt], u); else dueno[kt] = u;
+    }
+  });
+  // Lo seguro ya está unido. Los parecidos se comparan sólo entre titulares que comparten el comienzo de una palabra.
+  const seguroDe = {}; Object.keys(padre).forEach(function(u){ seguroDe[u] = raiz(u); });
+  const cubetas = {};
+  Object.keys(titDe).forEach(function(kt){ kt.split(' ').forEach(function(p){ const c = p.slice(0, 4); (cubetas[c] = cubetas[c] || []).push(kt); }); });
+  const vistos = {};
+  Object.keys(cubetas).forEach(function(c){
+    const l = cubetas[c]; if(l.length > 80) return;   // apellido muy común: no se compara todo contra todo
+    for(let i = 0; i < l.length; i++) for(let j = i + 1; j < l.length; j++){
+      const a = l[i], b = l[j], par = a < b ? a + '|' + b : b + '|' + a;
+      if(vistos[par]) continue; vistos[par] = 1;
+      if(_blMismoTitular(a, b) !== 'duda') continue;
+      const ra = raiz(dueno[a]), rb = raiz(dueno[b]);
+      if(ra === rb) continue;
+      unir(ra, rb);
+    }
+  });
+  const grupos = {};
+  retiros.forEach(function(r){
+    const u = String(r.usuario||'').toLowerCase(); if(!u || !(u in padre)) return;
+    const k = raiz(u);
+    const g = grupos[k] = grupos[k] || { usu:{}, tits:{}, ctas:{}, retiros:[], seguro:true };
+    g.usu[u] = g.usu[u] || { usuario:r.usuario, veces:0 }; g.usu[u].veces++;
+    if(r._tit) g.tits[r._tit] = 1;
+    if(r._dest) g.ctas[r._dest] = 1;
+    g.retiros.push(r);
+  });
+  // Un grupo es "seguro" si cada usuario quedó unido al resto sin pasar por un parecido.
+  Object.keys(grupos).forEach(function(k){
+    const g = grupos[k], raicesSeguras = new Set(Object.keys(g.usu).map(function(u){ return seguroDe[u]; }));
+    g.seguro = raicesSeguras.size === 1;
+  });
+  return Object.values(grupos).filter(function(g){ return Object.keys(g.usu).length >= 2; }).map(function(g){
+    const rs = g.retiros.filter(function(r){ return !r._parcial; }).sort(function(a, b){ return a._t - b._t; });
+    let cruces = 0;
+    for(let i = 1; i < rs.length; i++){
+      if(String(rs[i].usuario||'').toLowerCase() !== String(rs[i-1].usuario||'').toLowerCase() && rs[i]._t - rs[i-1]._t < _BL_H24) cruces++;
+    }
+    return { usuarios: Object.values(g.usu).sort(function(a, b){ return b.veces - a.veces; }), titulares: Object.keys(g.tits),
+             cuentas: Object.keys(g.ctas), seguro: g.seguro, cruces: cruces, retiros: g.retiros };
+  }).sort(function(a, b){ return (b.cruces - a.cruces) || (b.seguro - a.seguro) || (b.retiros.length - a.retiros.length); });
+}
+// Que el texto buscado esté en el usuario o en el titular (sin tildes, palabras en cualquier orden).
+function _blCoincide(q, usuario, titulares){
+  const pal = _bl24Norm(q).split(' ').filter(Boolean); if(!pal.length) return true;
+  const texto = _bl24Norm(String(usuario||'') + ' ' + (titulares||[]).join(' '));
+  return pal.every(function(p){ return texto.indexOf(p) >= 0; });
+}
+
+async function mostrarBlacklist24h(dias, diaISO, opts){
+  const prev = window._blState || {};
   const modoDia = !!(diaISO && /^\d{4}-\d{2}-\d{2}$/.test(String(diaISO)));
   const _dias = Math.max(1, Number(dias)||1);
-  window._blState = { dias:_dias, diaISO: modoDia ? String(diaISO) : '' };
+  const st = window._blState = { dias:_dias, diaISO: modoDia ? String(diaISO) : '',
+    todas: (opts && 'todas' in opts) ? !!opts.todas : !!prev.todas, q: prev.q || '', turno: prev.turno || 'todos' };
   const _lbl = modoDia ? ('día '+String(diaISO)) : (_dias===1 ? 'últimas 24hs' : ('últimos '+_dias+' días'));
   abrirModal('🚫 Blacklist · retiros dobles · '+_lbl,
     '<div style="padding:8px 0;color:var(--muted)">Cargando retiros ('+_lbl+')...</div>', null, 'Cerrar');
@@ -986,22 +1089,32 @@ async function mostrarBlacklist24h(dias, diaISO){
     try{ await cargarOperacionesAgente(); }catch(_e){}
   }
 
-  // Controles (período rodante + día puntual) — se muestran también en el estado vacío.
+  // Controles: período rodante, día puntual, turno, buscador y otras oficinas. Se pintan una sola vez: el buscador
+  // sólo repinta la lista de abajo, así no se pierde lo que el operador está escribiendo.
   const _hoyISO = _blIsoDay(0), _ayerISO = _blIsoDay(1), _anteISO = _blIsoDay(2);
   const _btnDia = function(iso, label){
     const on = modoDia && String(diaISO)===iso;
     return '<button class="mini-btn '+(on?'yellow':'gray')+'" style="font-size:11px" onclick="mostrarBlacklist24h(0,\''+iso+'\')">'+label+'</button>';
   };
+  const _sel = 'font-size:12px;padding:4px 8px;background:#161b22;border:1px solid #30363d;color:#e6edf3;border-radius:8px';
   const _controles =
-      '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;padding-bottom:9px;border-bottom:1px solid rgba(255,255,255,.08)">'
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">'
     +   '<label style="font-size:12px;color:var(--muted)">📅 Período:</label>'
-    +   '<select onchange="mostrarBlacklist24h(this.value,\'\')" style="font-size:12px;padding:4px 8px;background:#161b22;border:1px solid #30363d;color:'+(modoDia?'#6b7688':'#e6edf3')+';border-radius:8px">'
+    +   '<select onchange="mostrarBlacklist24h(this.value,\'\')" style="'+_sel+(modoDia?';color:#6b7688':'')+'">'
     +     [1,2,3,7,15,30].map(function(d){ return '<option value="'+d+'"'+(!modoDia&&_dias===d?' selected':'')+'>'+(d===1?'Últimas 24hs':(d+' días'))+'</option>'; }).join('')
     +   '</select>'
     +   '<span style="color:#3a4356;margin:0 2px">|</span>'
     +   '<label style="font-size:12px;color:var(--muted)">🎯 Día puntual:</label>'
     +   _btnDia(_hoyISO,'Hoy') + _btnDia(_ayerISO,'Ayer') + _btnDia(_anteISO,'Anteayer')
-    +   '<input type="date" value="'+(modoDia?String(diaISO):'')+'" max="'+_hoyISO+'" onchange="if(this.value)mostrarBlacklist24h(0,this.value)" style="font-size:12px;padding:3px 6px;background:#161b22;border:1px solid #30363d;color:#e6edf3;border-radius:8px">'
+    +   '<input type="date" value="'+(modoDia?String(diaISO):'')+'" max="'+_hoyISO+'" onchange="if(this.value)mostrarBlacklist24h(0,this.value)" style="'+_sel+';padding:3px 6px">'
+    + '</div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;padding-bottom:9px;border-bottom:1px solid rgba(255,255,255,.08)">'
+    +   '<input id="blBuscar" type="text" placeholder="Buscar usuario o titular…" value="'+escapeHtml(st.q)+'" oninput="blFiltrar(this.value)" style="'+_sel+';min-width:200px;flex:1;max-width:320px">'
+    +   '<label style="font-size:12px;color:var(--muted)">🕑 Turno:</label>'
+    +   '<select onchange="blTurno(this.value)" style="'+_sel+'">'
+    +     [['todos','Todos'],['manana','Mañana (06 a 14)'],['tarde','Tarde (14 a 22)'],['noche','Noche (22 a 06)']].map(function(t){ return '<option value="'+t[0]+'"'+(st.turno===t[0]?' selected':'')+'>'+t[1]+'</option>'; }).join('')
+    +   '</select>'
+    +   '<label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" onchange="blOtrasOficinas(this.checked)"'+(st.todas?' checked':'')+'> Sumar otras oficinas</label>'
     + '</div>';
 
   try {
@@ -1019,14 +1132,15 @@ async function mostrarBlacklist24h(dias, diaISO){
       hasta = new Date().toISOString();
     }
 
-    let { data, error } = await supabaseClient
+    let consulta = supabaseClient
       .from('historial_ops')
       .select('id, usuario, monto, billetera_nombre, estado, origen, created_at, pc_codigo, notas, chunior_movimiento_id')
       .eq('tipo', 'RETIRO')
       .gte('created_at', desde)
-      .lte('created_at', hasta)
-      .order('created_at', { ascending: false })
-      .limit(3000);
+      .lte('created_at', hasta);
+    const propias = (typeof pcAliasesHist === 'function') ? pcAliasesHist() : null;
+    if(!st.todas && propias && propias.length) consulta = consulta.in('pc_codigo', propias);
+    let { data, error } = await consulta.order('created_at', { ascending: false }).limit(3000);
     if(error) throw error;
     data = (data || []).filter(function(r){
       if(/\[BL_EXCLUIDO\]/.test(String(r.notas||''))) return false;
@@ -1060,115 +1174,171 @@ async function mostrarBlacklist24h(dias, diaISO){
     Object.values(porUsuario).forEach(function(g){
       g.retiros.sort(function(a,b){ return new Date(a.created_at) - new Date(b.created_at); });
       let anchor = null;
-      g.dobles = 0; g.doblesDia = 0;
       g.retiros.forEach(function(r){
         r._t = new Date(r.created_at).getTime();
         r._parcial = _blEsParcial(r);
         r._doble = false; r._gap = null;
+        r._enDia = !modoDia || (r._t >= dayStartMs && r._t <= dayEndMs);
         if(r._parcial) return;                 // parcial: no ancla, no doble
         if(anchor){
           r._gap = r._t - anchor._t;
-          if(r._gap < _BL_H24){
-            r._doble = true; g.dobles++;
-            if(!modoDia || (r._t >= dayStartMs && r._t <= dayEndMs)) g.doblesDia++;
-          }
+          if(r._gap < _BL_H24) r._doble = true;
         }
         anchor = r;
       });
-      g.doblesShow = modoDia ? g.doblesDia : g.dobles;
+    });
+    // La misma persona desde varios usuarios (necesita _t y _parcial de arriba).
+    const personas = _blMismaPersona(data);
+    const personaDe = {};
+    personas.forEach(function(p){ p.usuarios.forEach(function(x){ personaDe[String(x.usuario).toLowerCase()] = p; }); });
+    Object.keys(porUsuario).forEach(function(k){
+      const g = porUsuario[k];
+      g.titulares = Array.from(new Set(g.retiros.map(function(r){ return r._tit; }).filter(Boolean)));
+      g.persona = personaDe[k] || null;
     });
 
-    let lista = Object.values(porUsuario).sort(function(a,b){
-      if(b.doblesShow !== a.doblesShow) return b.doblesShow - a.doblesShow;
-      if(b.count !== a.count) return b.count - a.count;
-      return b.total - a.total;
-    });
-    // En modo día solo mostramos usuarios con al menos un doble que aterriza ese día (auditoría).
-    let ocultosSingles = 0;
-    if(modoDia){
-      const conDoble = lista.filter(function(g){ return g.doblesShow >= 1; });
-      ocultosSingles = lista.length - conDoble.length;
-      lista = conDoble;
-    }
-    const reincidentes = lista.filter(function(g){ return g.doblesShow >= 1; }).length;
-
-    let filas = '';
-    lista.forEach(function(g){
-      const dob = g.doblesShow;
-      let bg = 'transparent', borde = 'rgba(255,255,255,.08)';
-      if(dob >= 2){ bg = 'rgba(220,40,40,.14)';  borde = 'rgba(220,40,40,.5)'; }
-      else if(dob === 1){ bg = 'rgba(230,160,40,.12)'; borde = 'rgba(230,160,40,.45)'; }
-      const esCross = [...g.pcs].some(function(pc){ return pc && pc !== pcOperativa; });
-      const crossBadge = esCross
-        ? '<span class="badge badge-danger" style="font-size:9px;padding:2px 6px;margin-left:6px">🚨 otra PC</span>' : '';
-      const pcsTxt = [...g.pcs].join(', ') || '—';
-      const countBadge = '<span style="display:inline-block;min-width:22px;text-align:center;font-weight:800;border-radius:6px;padding:2px 7px;'
-        + (dob>=2?'background:#dc2828;color:#fff':dob===1?'background:#e6a028;color:#1a1205':'background:#2a3344;color:#c0cad8')
-        + '">'+dob+'</span>';
-      const uKey = 'bl_'+btoa(unescape(encodeURIComponent(g.usuario))).replace(/[^a-zA-Z0-9]/g,'');
-      const _fl = (window._crmFlags||{})[String(g.usuario||'').toLowerCase()];
-      const flagsTxt = ' <span title="Push: '+(_fl&&_fl.push?'sí':'no')+'" style="opacity:'+(_fl&&_fl.push?1:.28)+'">🔔</span><span title="App instalada: '+(_fl&&_fl.app?'sí':'no')+'" style="opacity:'+(_fl&&_fl.app?1:.28)+'">📱</span>';
-      filas += '<tr style="background:'+bg+';border-top:1px solid '+borde+';cursor:pointer" onclick="(function(e){var d=document.getElementById(\''+uKey+'\');if(d)d.classList.toggle(\'hidden\');})()" title="Ver retiros individuales">'
-        + '<td style="padding:7px 8px"><span style="color:#7c8aa0">▸</span> <b>'+escapeHtml(g.usuario)+'</b>'+flagsTxt+crossBadge+'</td>'
-        + '<td style="padding:7px 8px;text-align:center">'+countBadge+'<div class="small" style="color:#7c8aa0;font-size:10px">'+g.count+' retiros</div></td>'
-        + '<td style="padding:7px 8px;text-align:right;white-space:nowrap"><b>'+money(g.total)+'</b></td>'
-        + '<td style="padding:7px 8px;font-size:11px;color:#9aa4b2;white-space:nowrap">'+escapeHtml(formatFecha(g.ultima))+'</td>'
-        + '<td style="padding:7px 8px;font-size:11px;color:#9aa4b2">'+escapeHtml(pcsTxt)+'</td>'
-        + '</tr>';
-      let subRetiros = '';
-      g.retiros.forEach(function(r){
-        // Color: doble = rojo · parcial = azul · normal/ancla = gris. En modo día atenúo el retrovisor.
-        const fueraDia = modoDia && (r._t < dayStartMs || r._t > dayEndMs);
-        let col = '#c0cad8', barra = 'transparent', tag = '';
-        if(r._parcial){ col = '#7aa7ff'; barra = '#3b82f6'; tag = ' <span style="color:#7aa7ff">· parcial (no cuenta)</span>'; }
-        else if(r._doble){ col = '#ff9a9a'; barra = '#dc2828'; tag = ' <span style="color:#ff9a9a;font-weight:700">· DOBLE</span>'; }
-        const gapTxt = (r._gap!=null)
-          ? ' · <span style="color:'+(r._doble?'#ff9a9a':'#7c8aa0')+'">'+_blFmtGap(r._gap)+' del anterior</span>'
-          : ' · <span style="color:#7c8aa0">1º del período</span>';
-        const nTxt = r.chunior_movimiento_id
-          ? '<span style="color:#8fce9b">N° '+escapeHtml(String(r.chunior_movimiento_id))+'</span>'
-          : '<span style="color:#7c8aa0">sin N°</span>';
-        subRetiros += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0 5px 8px;border-top:1px solid rgba(255,255,255,.06);border-left:3px solid '+barra+';font-size:12px;opacity:'+(fueraDia?'.55':'1')+'">'
-          + '<span style="color:'+col+'">'+escapeHtml(formatFecha(r.created_at))+' · <b>'+money(Math.abs(Number(r.monto)||0))+'</b> · '+escapeHtml(r.billetera_nombre||'—')+' · '+nTxt+tag+gapTxt+(fueraDia?' <span style="color:#7c8aa0">(día previo)</span>':'')+'</span>'
-          + '<button class="mini-btn yellow" style="font-size:10px" onclick="event.stopPropagation();excluirRetiroBlacklistModal(\''+escapeHtml(String(r.id))+'\',this)">🚫 Quitar</button>'
-          + '</div>';
-      });
-      filas += '<tr id="'+uKey+'" class="hidden"><td colspan="5" style="padding:6px 14px;background:#10141d">'
-        + '<div class="small" style="color:var(--muted);margin-bottom:2px">Retiros'+(modoDia?' (incluye 24h previas para el par cruzado)':'')+' — <span style="color:#ff9a9a">DOBLE</span> = &lt;24h del anterior · <span style="color:#7aa7ff">parcial</span> no cuenta · Quitar = excluir:</div>'
-        + subRetiros + '</td></tr>';
-    });
-
-    if(modoDia && !lista.length){
-      if(body) body.innerHTML = _controles
-        + '<div class="ok-box" style="padding:12px">✅ Sin retiros dobles el '+String(diaISO)+'.'
-        + (ocultosSingles?'<div class="small" style="margin-top:4px;color:var(--muted)">'+ocultosSingles+' usuario(s) con un solo retiro (sin doble).</div>':'')
-        + '</div>';
-      return;
-    }
-
-    if(body) body.innerHTML = _controles
-      + '<div style="display:flex;gap:12px;margin-bottom:10px;flex-wrap:wrap;align-items:center;font-size:13px">'
-      +   '<span>👥 <b>'+lista.length+'</b> '+(modoDia?'con doble':'usuarios')+'</span>'
-      +   '<span>↩️ <b>'+data.length+'</b> retiros'+(modoDia?' (con retrovisor)':'')+'</span>'
-      +   (reincidentes ? '<span style="color:#ffb86b">🔁 <b>'+reincidentes+'</b> con retiro doble</span>' : '')
-      +   (modoDia && ocultosSingles ? '<span style="color:#7c8aa0">· '+ocultosSingles+' con 1 solo retiro (ocultos)</span>' : '')
-      + '</div>'
-      + '<div style="max-height:52vh;overflow:auto;border:1px solid rgba(255,255,255,.08);border-radius:10px">'
-      +   '<table style="width:100%;border-collapse:collapse;font-size:13px">'
-      +     '<thead><tr style="position:sticky;top:0;background:#161b26;z-index:1">'
-      +       '<th style="padding:8px;text-align:left">Usuario</th>'
-      +       '<th style="padding:8px;text-align:center">Dobles</th>'
-      +       '<th style="padding:8px;text-align:right">Total</th>'
-      +       '<th style="padding:8px;text-align:left">Último</th>'
-      +       '<th style="padding:8px;text-align:left">Oficina</th>'
-      +     '</tr></thead>'
-      +     '<tbody>'+filas+'</tbody>'
-      +   '</table>'
-      + '</div>';
+    st.datos = { porUsuario:porUsuario, personas:personas, total:data.length, modoDia:modoDia, diaISO:String(diaISO||''), propias:propias || [] };
+    if(body) body.innerHTML = _controles + '<div id="blResultados"></div>';
+    _blPintar();
   } catch(e){
+    console.warn('[blacklist]', e && e.message);
     const body = document.getElementById('modalBody') || document.querySelector('#modal .modal-body');
-    if(body) body.innerHTML = '<div class="err-box" style="padding:12px">Error cargando blacklist: '+escapeHtml(e.message||'')+'</div>';
+    if(body) body.innerHTML = '<div class="err-box" style="padding:12px">No se pudo cargar la blacklist. Probá de nuevo.</div>';
   }
+}
+window.mostrarBlacklist24h = mostrarBlacklist24h;
+window.blFiltrar = function(v){
+  const st = window._blState || {}; st.q = String(v || '');
+  clearTimeout(window._blFiltrarT); window._blFiltrarT = setTimeout(_blPintar, 150);
+};
+window.blTurno = function(v){ const st = window._blState || {}; st.turno = _BL_TURNOS.hasOwnProperty(v) ? v : 'todos'; _blPintar(); };
+window.blOtrasOficinas = function(on){ const st = window._blState || {}; mostrarBlacklist24h(st.dias, st.diaISO, { todas: !!on }); };
+
+// Pinta la lista con el buscador y el turno elegidos (sin volver a pedir los retiros).
+function _blPintar(){
+  const st = window._blState || {}, d = st.datos, caja = document.getElementById('blResultados');
+  if(!caja || !d) return;
+  const modoDia = d.modoDia, turno = st.turno || 'todos';
+  const propias = new Set((d.propias || []).map(function(x){ return String(x).toUpperCase(); }));
+  const cuenta = function(r){ return r._enDia && _blEnTurno(r._t, turno); };
+  const lista = Object.values(d.porUsuario).filter(function(g){
+    g.doblesShow = g.retiros.filter(function(r){ return r._doble && cuenta(r); }).length;
+    g.enTurno = g.retiros.some(cuenta);
+    if(!g.enTurno) return false;
+    if(modoDia && g.doblesShow < 1) return false;   // en modo día, sólo los que tienen un doble ese día (auditoría)
+    return _blCoincide(st.q, g.usuario, g.titulares);
+  }).sort(function(a,b){
+    if(b.doblesShow !== a.doblesShow) return b.doblesShow - a.doblesShow;
+    if(b.count !== a.count) return b.count - a.count;
+    return b.total - a.total;
+  });
+  const personas = d.personas.filter(function(p){
+    if(!p.retiros.some(cuenta)) return false;
+    return _blCoincide(st.q, p.usuarios.map(function(x){ return x.usuario; }).join(' '), p.titulares);
+  });
+  const reincidentes = lista.filter(function(g){ return g.doblesShow >= 1; }).length;
+
+  // La misma persona desde varios usuarios.
+  const corto = 'max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+  let bloquePersonas = '';
+  if(personas.length){
+    bloquePersonas = '<div style="margin-bottom:12px">'
+      + '<div style="font-size:13px;font-weight:800;color:#e9d5ff;margin-bottom:6px">👥 La misma persona desde varios usuarios ('+personas.length+')</div>'
+      + '<div style="display:grid;gap:6px;max-height:26vh;overflow:auto">'
+      + personas.map(function(p){
+          const borde = p.seguro ? 'rgba(220,40,40,.55)' : 'rgba(230,160,40,.55)';
+          const fondo = p.seguro ? 'rgba(220,40,40,.10)' : 'rgba(230,160,40,.10)';
+          const etiqueta = p.seguro
+            ? '<span style="background:#dc2828;color:#fff;border-radius:6px;padding:1px 7px;font-size:11px;font-weight:800">Misma cuenta o titular</span>'
+            : '<span style="background:#e6a028;color:#1a1205;border-radius:6px;padding:1px 7px;font-size:11px;font-weight:800">Se parecen · revisá</span>';
+          const usuarios = p.usuarios.map(function(x){ return '<b>'+escapeHtml(x.usuario)+'</b> ×'+x.veces; }).join(' · ');
+          return '<div style="border:1px solid '+borde+';background:'+fondo+';border-radius:8px;padding:7px 10px;font-size:12px;min-width:0">'
+            + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+etiqueta+'<span style="'+corto+'">'+usuarios+'</span></div>'
+            + (p.titulares.length ? '<div style="color:#c0cad8;margin-top:3px;'+corto+'">Titular: '+escapeHtml(p.titulares.slice(0,4).join(' / '))+(p.titulares.length>4?' …':'')+'</div>' : '')
+            + (p.cuentas.length ? '<div style="color:#9aa4b2;margin-top:2px;'+corto+'">Cuenta: '+escapeHtml(p.cuentas.slice(0,3).join(' / '))+(p.cuentas.length>3?' …':'')+'</div>' : '')
+            + (p.cruces ? '<div style="color:#ff9a9a;font-weight:700;margin-top:3px">⚠ Cobró de nuevo desde otro usuario antes de las 24 h ('+p.cruces+(p.cruces===1?' vez':' veces')+')</div>' : '')
+            + '</div>';
+        }).join('')
+      + '</div></div>';
+  }
+
+  if(!lista.length){
+    caja.innerHTML = bloquePersonas + '<div class="ok-box" style="padding:12px">'
+      + (st.q ? '✅ Nadie con «'+escapeHtml(st.q)+'» en este período.' : modoDia ? '✅ Sin retiros dobles el '+escapeHtml(d.diaISO)+'.' : '✅ Sin retiros en ese turno.')
+      + '</div>';
+    return;
+  }
+
+  let filas = '';
+  lista.forEach(function(g){
+    const dob = g.doblesShow;
+    let bg = 'transparent', borde = 'rgba(255,255,255,.08)';
+    if(dob >= 2){ bg = 'rgba(220,40,40,.14)';  borde = 'rgba(220,40,40,.5)'; }
+    else if(dob === 1){ bg = 'rgba(230,160,40,.12)'; borde = 'rgba(230,160,40,.45)'; }
+    // "Otra PC" = cobró también en otra oficina (P4 se guarda como P4, PC4 o SANCHEZ: son la misma).
+    const esCross = [...g.pcs].some(function(pc){ return pc && (propias.size ? !propias.has(String(pc).toUpperCase()) : pc !== pcOperativa); });
+    const crossBadge = esCross
+      ? '<span class="badge badge-danger" style="font-size:9px;padding:2px 6px;margin-left:6px">🚨 otra PC</span>' : '';
+    const otros = g.persona ? g.persona.usuarios.filter(function(x){ return String(x.usuario).toLowerCase() !== String(g.usuario).toLowerCase(); }).map(function(x){ return x.usuario; }) : [];
+    const personaBadge = otros.length
+      ? '<span title="Cobra también desde: '+escapeHtml(otros.join(', '))+'" style="margin-left:6px;font-size:10px;font-weight:800;border-radius:6px;padding:1px 6px;'+(g.persona.seguro?'background:rgba(168,85,247,.25);color:#e9d5ff':'background:rgba(230,160,40,.2);color:#fcd9a0')+'">👥 '+(g.persona.seguro?'+':'¿+')+otros.length+(g.persona.seguro?'':'?')+'</span>' : '';
+    const pcsTxt = [...g.pcs].join(', ') || '—';
+    const countBadge = '<span style="display:inline-block;min-width:22px;text-align:center;font-weight:800;border-radius:6px;padding:2px 7px;'
+      + (dob>=2?'background:#dc2828;color:#fff':dob===1?'background:#e6a028;color:#1a1205':'background:#2a3344;color:#c0cad8')
+      + '">'+dob+'</span>';
+    const uKey = 'bl_'+btoa(unescape(encodeURIComponent(g.usuario))).replace(/[^a-zA-Z0-9]/g,'');
+    const _fl = (window._crmFlags||{})[String(g.usuario||'').toLowerCase()];
+    const flagsTxt = ' <span title="Push: '+(_fl&&_fl.push?'sí':'no')+'" style="opacity:'+(_fl&&_fl.push?1:.28)+'">🔔</span><span title="App instalada: '+(_fl&&_fl.app?'sí':'no')+'" style="opacity:'+(_fl&&_fl.app?1:.28)+'">📱</span>';
+    filas += '<tr style="background:'+bg+';border-top:1px solid '+borde+';cursor:pointer" onclick="(function(e){var d=document.getElementById(\''+uKey+'\');if(d)d.classList.toggle(\'hidden\');})()" title="Ver retiros individuales">'
+      + '<td style="padding:7px 8px"><span style="color:#7c8aa0">▸</span> <b>'+escapeHtml(g.usuario)+'</b>'+flagsTxt+crossBadge+personaBadge
+      +   (g.titulares.length ? '<div class="small" style="color:#7c8aa0;font-size:10px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escapeHtml(g.titulares.join(' / '))+'</div>' : '')
+      + '</td>'
+      + '<td style="padding:7px 8px;text-align:center">'+countBadge+'<div class="small" style="color:#7c8aa0;font-size:10px">'+g.count+' retiros</div></td>'
+      + '<td style="padding:7px 8px;text-align:right;white-space:nowrap"><b>'+money(g.total)+'</b></td>'
+      + '<td style="padding:7px 8px;font-size:11px;color:#9aa4b2;white-space:nowrap">'+escapeHtml(formatFecha(g.ultima))+'</td>'
+      + '<td style="padding:7px 8px;font-size:11px;color:#9aa4b2">'+escapeHtml(pcsTxt)+'</td>'
+      + '</tr>';
+    let subRetiros = '';
+    g.retiros.forEach(function(r){
+      // Color: doble = rojo · parcial = azul · normal/ancla = gris. Lo que queda fuera del día o del turno, atenuado.
+      const fuera = !cuenta(r);
+      let col = '#c0cad8', barra = 'transparent', tag = '';
+      if(r._parcial){ col = '#7aa7ff'; barra = '#3b82f6'; tag = ' <span style="color:#7aa7ff">· parcial (no cuenta)</span>'; }
+      else if(r._doble){ col = '#ff9a9a'; barra = '#dc2828'; tag = ' <span style="color:#ff9a9a;font-weight:700">· DOBLE</span>'; }
+      const gapTxt = (r._gap!=null)
+        ? ' · <span style="color:'+(r._doble?'#ff9a9a':'#7c8aa0')+'">'+_blFmtGap(r._gap)+' del anterior</span>'
+        : ' · <span style="color:#7c8aa0">1º del período</span>';
+      const nTxt = r.chunior_movimiento_id
+        ? '<span style="color:#8fce9b">N° '+escapeHtml(String(r.chunior_movimiento_id))+'</span>'
+        : '<span style="color:#7c8aa0">sin N°</span>';
+      subRetiros += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0 5px 8px;border-top:1px solid rgba(255,255,255,.06);border-left:3px solid '+barra+';font-size:12px;opacity:'+(fuera?'.55':'1')+'">'
+        + '<span style="color:'+col+'">'+escapeHtml(formatFecha(r.created_at))+' · <b>'+money(Math.abs(Number(r.monto)||0))+'</b> · '+escapeHtml(r.billetera_nombre||'—')+' · '+nTxt+tag+gapTxt+(modoDia&&!r._enDia?' <span style="color:#7c8aa0">(día previo)</span>':'')+'</span>'
+        + '<button class="mini-btn yellow" style="font-size:10px" onclick="event.stopPropagation();excluirRetiroBlacklistModal(\''+escapeHtml(String(r.id))+'\',this)">🚫 Quitar</button>'
+        + '</div>';
+    });
+    filas += '<tr id="'+uKey+'" class="hidden"><td colspan="5" style="padding:6px 14px;background:#10141d">'
+      + '<div class="small" style="color:var(--muted);margin-bottom:2px">Retiros'+(modoDia?' (incluye 24h previas para el par cruzado)':'')+' — <span style="color:#ff9a9a">DOBLE</span> = &lt;24h del anterior · <span style="color:#7aa7ff">parcial</span> no cuenta · Quitar = excluir:</div>'
+      + subRetiros + '</td></tr>';
+  });
+
+  caja.innerHTML = bloquePersonas
+    + '<div style="display:flex;gap:12px;margin-bottom:10px;flex-wrap:wrap;align-items:center;font-size:13px">'
+    +   '<span>👤 <b>'+lista.length+'</b> '+(modoDia?'con doble':'usuarios')+'</span>'
+    +   '<span>↩️ <b>'+d.total+'</b> retiros'+(modoDia?' (con retrovisor)':'')+'</span>'
+    +   (reincidentes ? '<span style="color:#ffb86b">🔁 <b>'+reincidentes+'</b> con retiro doble</span>' : '')
+    + '</div>'
+    + '<div style="max-height:44vh;overflow:auto;border:1px solid rgba(255,255,255,.08);border-radius:10px">'
+    +   '<table style="width:100%;border-collapse:collapse;font-size:13px">'
+    +     '<thead><tr style="position:sticky;top:0;background:#161b26;z-index:1">'
+    +       '<th style="padding:8px;text-align:left">Usuario</th>'
+    +       '<th style="padding:8px;text-align:center">Dobles</th>'
+    +       '<th style="padding:8px;text-align:right">Total</th>'
+    +       '<th style="padding:8px;text-align:left">Último</th>'
+    +       '<th style="padding:8px;text-align:left">Oficina</th>'
+    +     '</tr></thead>'
+    +     '<tbody>'+filas+'</tbody>'
+    +   '</table>'
+    + '</div>';
 }
 
 // Excluir un retiro desde el modal de blacklist (marca [BL_EXCLUIDO] y recarga el modal).

@@ -229,6 +229,7 @@ async function _chuniorConfirmarPuesto(value, text){
 
     // Celulares de la oficina: el botón del menú aparece sólo si la oficina está prendida. No se espera.
     try{ if(typeof nodoCelularesRevisar==="function") nodoCelularesRevisar(pcCodigoNuevo); }catch(_e){}
+    try{ if(typeof nodoNexoRevisar==="function") nodoNexoRevisar(pcCodigoNuevo); }catch(_e){}
 
     // En el primer ingreso, historial, titulares bloqueados y billeteras de Chunior los trae el
     // arranque por etapas, de a uno y después de dibujar el Inicio (login-y-realtime.js). Antes

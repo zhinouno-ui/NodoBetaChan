@@ -160,6 +160,16 @@ function _jugAplicarDato(map, usuario, dato){
   {
     const j = map[u] || { usuario:u, telefonos:{}, cbus:{}, titulares:{}, bonos:[], creado:new Date().toISOString() };
     const fecha = dato.fecha || new Date().toISOString();
+    // Cada pedido del Portal se cosecha al llegar, y la marca de "ya visto" vivía sólo en memoria:
+    // al reabrir NODO el mismo pedido se volvía a contar. Así un pedido rechazado figuraba como
+    // "Titular ×2" (vicky, 21/12). Ahora el número de pedido queda en la ficha y cuenta una vez.
+    if(dato.solicitudId){
+      const sid = String(dato.solicitudId);
+      j.sids = Array.isArray(j.sids) ? j.sids : [];
+      if(j.sids.indexOf(sid) >= 0) return;
+      j.sids.push(sid);
+      if(j.sids.length > 80) j.sids = j.sids.slice(-80);
+    }
     if(dato.telefono){
       const t = String(dato.telefono).replace(/\D/g,'');
       if(t){ const p = j.telefonos[t]||{veces:0,primera:fecha}; p.veces++; p.ultima=fecha; if(dato.verificado) p.verificado=true; j.telefonos[t]=p; }

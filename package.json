@@ -53,6 +53,7 @@
     "files": [
       "main.js",
       "main/**/*",
+      "celulares/estados/**/*",
       "renderer/generated/**/*",
       "app-preload.js",
       "agent-preload.js",

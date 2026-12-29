@@ -33,14 +33,12 @@
     const estado = await root.callDrex('estadoPagina');
     health.reply(null);
     if(estado?.needsLogin || estado?.pageError) return falla('ERROR', 'FICHAS_SIN_SESION');
-    // Leer el saldo navega la ventana en algunos casinos: con el mismo candado que el widget de saldo,
-    // para no meterse en el medio de una carga o un retiro.
-    const candado = typeof root._drexGlobalLock === 'function' && typeof root._drexGlobalUnlock === 'function';
-    if(candado && !root._drexGlobalLock('prueba de lectura de fichas')) return { ok:false, detalle:salud().motivo('AGENTE_OCUPADO') };
+    // Leer el saldo navega la ventana en algunos casinos: la cola no lo mete en el medio de una carga o un
+    // retiro, y lo corta si entra una (motivo CEDIDA).
     let lectura;
     try{ lectura = await root.callDrex('obtenerSaldoAgente'); }
     catch(_e){ return falla('ERROR', 'FICHAS_SIN_RESPUESTA'); }
-    finally{ if(candado) root._drexGlobalUnlock(); }
+    if(lectura?.motivo === 'CEDIDA') return { ok:false, detalle:salud().motivo('AGENTE_OCUPADO') };
     if(!lectura) return falla('ERROR', 'FICHAS_SIN_RESPUESTA');
     if(lectura.needsLogin || lectura.pageError) return falla('ERROR', 'FICHAS_SIN_SESION');
     const raw = String(lectura.balance?.raw || '').trim();
@@ -51,6 +49,7 @@
   }
   async function controlDeFichas(){
     const lectura = await root._watchdogLeer();
+    if(lectura?.cedida) return { ok:false, detalle:salud().motivo('AGENTE_OCUPADO') };
     if(lectura?.drexNeedsLogin) return { ok:false, detalle:salud().motivo('FICHAS_SIN_SESION') };
     return lectura?.drexFichas != null && lectura?.chuniorFichas != null
       ? { ok:true } : { ok:false, detalle:'No se pudieron leer las fichas de los dos lados' };

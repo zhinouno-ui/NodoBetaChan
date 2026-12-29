@@ -171,8 +171,17 @@ function createAgentWindowService({ BrowserWindow, icon, partition, backends, he
   // finalizarOperacionAgentes ya deja la página limpia y lista sin refrescar. Solo recargamos
   // si la URL no coincide, la página no está operable, quedó bloqueada, o se pide forceReload
   // (crearUsuario, que necesita el formulario /new_user limpio).
+  // Devuelve { blocked:true, segundos } si el casino contesta con su página de error. Antes volvía callado: la orden
+  // se mandaba igual a esa página y el operador esperaba 28 s con la solicitud trabada (Juan, 26/12). Después de tres
+  // intentos se descansa 45 s: cada recarga de más alarga el bloqueo.
+  let bloqueoHasta = 0;
+  const bloqueada = () => ({ blocked: true, segundos: Math.max(1, Math.ceil((bloqueoHasta - Date.now()) / 1000)) });
   async function navigateAgentTo(url = backends.current.url, opts = {}) {
     const win = getAgentWindow();
+    if (Date.now() < bloqueoHasta) {
+      if (await agentPageIsBlockedDrex(win)) return bloqueada();
+      bloqueoHasta = 0;
+    }
     const forceReload = !!opts.forceReload;
     // Ver loginEnCurso() arriba (D-101). No se navega: la operación que venía atrás va a ver
     // "needsLogin" y el panel ya sabe qué hacer con eso. Matarle el login al operador, no.
@@ -227,6 +236,8 @@ function createAgentWindowService({ BrowserWindow, icon, partition, backends, he
           await new Promise(r => setTimeout(r, 1200));
         }
       }
+      bloqueoHasta = Date.now() + 45000;
+      return bloqueada();
     } finally {
       navEsperadaDrex = false;
     }

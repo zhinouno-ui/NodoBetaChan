@@ -1,9 +1,10 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const USER_SEARCH_URL = 'https://bo.casinodrex.com/agents/user_search';
-// Cerrar sesión DE VERDAD. Es el link "Salir" del menú lateral de Agentes. Ir a user_search con la
-// cookie muerta sólo volvía a mostrar el cartel; /logout la tira y deja la pantalla de ingreso.
-const LOGOUT_URL = 'https://bo.casinodrex.com/logout';
+// Adónde se lleva la ventana cuando la sesión se cayó. Antes era /logout, pero con el diseño nuevo de
+// Drex (25/12/2026) esa página, sin sesión, se queda en el cartel "session is invalid" y su botón no
+// lleva a ningún lado. /login dibuja el ingreso y, al abrirse, borra sola la sesión vieja.
+const LOGOUT_URL = 'https://bo.casinodrex.com/login';
 const DEFAULT_TIMEOUT = 18000; // antes 30s — si un elemento no aparece (ventana trabada), falla más rápido y libera
 const STEP_DELAY = 180;
 
@@ -189,29 +190,59 @@ function findActiveModal() {
   return firstVisible(sels);
 }
 
-// Saldo del USUARIO — busca inputs disabled con "ARS" en toda la página
-// El saldo del agente es un SPAN (.hideUserBalance), nunca un input → sin conflicto
+// ¿De quién es este saldo? La ventana de carga trae dos campos iguales, "Balance Agente:" y
+// "Balance Jugador:", y lo único que los distingue es el rótulo. Devuelve 'agente', 'jugador' o ''.
+function _duenoDelSaldo(input) {
+  const caja = input.closest('.MuiFormControl-root, .MuiTextField-root, fieldset, .form-group');
+  const rotulo = caja && caja.querySelector('label, legend');
+  const texto = (rotulo && rotulo.textContent) || '';
+  if (/jugador|player/i.test(texto)) return 'jugador';
+  if (/agente?\b/i.test(texto)) return 'agente';
+  return '';
+}
+
+// Saldo del USUARIO — busca inputs disabled con "ARS" en toda la página, nunca el del agente
 function readUserBalance() {
   const inputs = Array.from(document.querySelectorAll(
     'input.Mui-disabled, input[disabled], input[readonly]'
-  )).filter(isVisible);
-  const bal = inputs.find(el => /ARS/.test(el.value || '') && /\d/.test(el.value || ''));
+  )).filter(isVisible).filter(el => /ARS/.test(el.value || '') && /\d/.test(el.value || ''));
+  const bal = inputs.find(el => _duenoDelSaldo(el) === 'jugador')
+    || inputs.find(el => _duenoDelSaldo(el) !== 'agente');
   if (bal) return { raw: bal.value, value: parseMoney(bal.value) };
   return null;
 }
 
-// Saldo del AGENTE (operador) — span.hideUserBalance siempre visible en el backoffice
+// El saldo del agente tal como lo guarda la propia página (en centavos). Es de donde lo dibuja.
+// Sólo se mira el saldo: ese mismo registro tiene la sesión y no se toca ni se muestra.
+function _saldoAgenteGuardado() {
+  try {
+    const saldos = (JSON.parse(localStorage.getItem('user') || 'null') || {}).balance;
+    if (!Array.isArray(saldos) || !saldos.length) return null;
+    const uno = saldos.find(b => /^ars$/i.test((b && b.currency) || '')) || saldos[0];
+    if (!uno || uno.amount === null || uno.amount === undefined || uno.amount === '') return null;
+    const value = Number(uno.amount) / 100;
+    if (!Number.isFinite(value)) return null;
+    const numero = value.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return { raw: (uno.currency || 'ARS') + ' ' + numero, value };
+  } catch (_) { return null; }
+}
+
+// Saldo del AGENTE (operador). Hasta diciembre de 2026 estaba siempre a la vista en un
+// span.hideUserBalance. Con el diseño nuevo quedó adentro del menú de la inicial (arriba a la
+// derecha), que no existe en la página hasta que alguien lo abre: por eso se lee de lo guardado.
 function readAgentBalance() {
-  const span = firstVisible('span.hideUserBalance');
+  const span = firstVisible('span.hideUserBalance') || firstVisible('[class*="userMenuBalanceValue"]');
   if (span) {
     const raw = span.textContent || span.innerText || '';
-    return { raw: raw.trim(), value: parseMoney(raw) };
+    if (/\d/.test(raw)) return { raw: raw.trim(), value: parseMoney(raw) };
   }
+  const guardado = _saldoAgenteGuardado();
+  if (guardado) return guardado;
   // Fallback: input deshabilitado fuera de modales
   const modal = findActiveModal();
   const candidates = visibleElements('input:disabled, input[readonly], input[aria-disabled="true"]');
   const outside = modal ? candidates.filter(el => !modal.contains(el)) : candidates;
-  const bal = outside.find(el => /ARS|\$/.test(el.value || ''));
+  const bal = outside.find(el => /ARS|\$/.test(el.value || '') && _duenoDelSaldo(el) !== 'jugador');
   if (bal) return { raw: bal.value, value: parseMoney(bal.value) };
   return { raw: '', value: 0 };
 }
@@ -258,7 +289,7 @@ function _leerSaldoJugadorEnModalAbierto() {
 
   for (const label of allLabels) {
     const text = (label.textContent || label.innerText || '').trim();
-    if (!/jugador/i.test(text)) continue;
+    if (!/jugador|player/i.test(text)) continue;
     const container = label.closest(
       '.MuiFormControl-root, .MuiTextField-root, .MuiOutlinedInput-root, fieldset, .form-group, .MuiInputBase-root'
     ) || label.parentElement;
@@ -282,7 +313,8 @@ function _leerSaldoJugadorEnModalAbierto() {
     'input[disabled], input.Mui-disabled, input[readonly]'
   ))
     .filter(isVisible)
-    .filter(el => /ARS/.test(el.value || '') && /\d/.test(el.value || ''));
+    .filter(el => /ARS/.test(el.value || '') && /\d/.test(el.value || ''))
+    .filter(el => _duenoDelSaldo(el) !== 'agente');
 
   if (arsInputs.length >= 2) {
     const sorted = arsInputs.slice().sort((a, b) => parseMoney(a.value) - parseMoney(b.value));
@@ -313,7 +345,7 @@ function _leerBalanceJugadorEnModal(modal) {
   if (!modal) return null;
   const labels = Array.from(modal.querySelectorAll('label, legend, .MuiInputLabel-root, span'));
   for (const lab of labels) {
-    if (!/jugador/i.test(lab.textContent || '')) continue;
+    if (!/jugador|player/i.test(lab.textContent || '')) continue;
     const cont = lab.closest('.MuiFormControl-root, .MuiTextField-root, .col-md-6, .col-12, .MuiInputBase-root') || lab.parentElement;
     const inp = cont && cont.querySelector('input[disabled], input.Mui-disabled, input[readonly]');
     if (inp && isVisible(inp) && /\d/.test(inp.value || '')) {
@@ -342,17 +374,18 @@ function _leerBalancesEnModalDeposito() {
 
   // El balance del AGENTE (su pool) está SIEMPRE presente en el modal y SIEMPRE supera al
   // de un jugador. Hay que excluirlo para quedarse con el del JUGADOR. Lo identificamos:
-  //   1) por coincidir con el saldo del agente del backoffice (span.hideUserBalance), o
-  //   2) si no, como el de MAYOR valor.
+  //   1) por el rótulo ("Balance Jugador:" / "Balance Agente:"), que no deja dudas;
+  //   2) si no hay rótulo, por coincidir con el saldo del agente (readAgentBalance), o
+  //   3) si no, como el de MAYOR valor.
   // (El preview de monto ya se filtró arriba por no tener dígitos.)
   // OJO: hay que hacerlo con 2+ inputs, no solo con 3+ — si no, con [agente, jugador]
   // se agarraba el agente como "pre" (bug: daba el saldo del agente por válido).
-  let candidates = inputs;
-  if (inputs.length > 1) {
-    const spanAgente = firstVisible('span.hideUserBalance');
-    const agenteVal  = spanAgente ? parseMoney(spanAgente.textContent || spanAgente.innerText || '') : null;
+  const delJugador = inputs.filter(el => _duenoDelSaldo(el) === 'jugador');
+  let candidates = delJugador.length ? delJugador : inputs.filter(el => _duenoDelSaldo(el) !== 'agente');
+  if (!delJugador.length && candidates.length > 1) {
+    const agenteVal = readAgentBalance().value || null;
     if (agenteVal) {
-      const sinAgente = inputs.filter(el => Math.abs(parseMoney(el.value) - agenteVal) > 1);
+      const sinAgente = candidates.filter(el => Math.abs(parseMoney(el.value) - agenteVal) > 1);
       if (sinAgente.length) candidates = sinAgente;
     }
     if (candidates.length > 1) {
@@ -490,6 +523,11 @@ function detectarModalSesionInvalida() {
 let _sesionMuertaDesde = 0;
 let _vioLoginTrasMuerte = false;
 let _opsEnCurso = 0;          // operaciones del panel corriendo en esta página (ver el ipc de abajo)
+// Una lectura de fondo (el saldo del agente, el cotejo) suelta la ventana si entra una carga o un retiro (26/12: la carga
+// esperaba a que terminara). No es el freno del operador: una operación nunca lo mira. Se cortan las lecturas que ya
+// habían arrancado, por número de turno: la que el operador pide justo después no se corta.
+let _lecturas = 0, _soltadas = 0;
+const CEDIDA = { ok: false, ocupado: true, motivo: 'CEDIDA', message: 'Hay una operación en curso: se lee después.' };
 let _recargaLoginEn = 0;
 let _yaFuiAlLogin = false;    // una sola salida por caída: si no, navega encima del operador
 let _loginEnCurso = false;    // el operador está entrando: NADA puede recargarle la página
@@ -594,6 +632,7 @@ function pageIsBlocked() {
       document.querySelector(SELECTORS.amountInput) ||
       firstVisible(SELECTORS.playerAlias) ||
       firstVisible('span.hideUserBalance') ||
+      document.querySelector('[class*="PrivateHeader_userMenuButton"]') ||
       document.querySelector('input[type="password"]') ||
       document.querySelector('input[name="alias"]')
     );
@@ -1190,10 +1229,10 @@ async function cambiarClave(password, options = {}) {
 }
 
 function irABusquedaUsuarios() {
-  // Navegaba sin mirar nada: en medio del login le descargaba la p�gina al operador y el
-  // iniciarSesion en vuelo no contestaba nunca (D-101). El freno de _irAlLogin no cubr�a este
-  // camino. Ojo: NO se puede mirar _opsEnCurso ac�  el ipc lo sube para TODOS los m�todos,
-  // as� que ser�a siempre > 0 y esto no navegar�a nunca m�s.
+  // Navegaba sin mirar nada: en medio del login le descargaba la p�gina al operador y el
+  // iniciarSesion en vuelo no contestaba nunca (D-101). El freno de _irAlLogin no cubr�a este
+  // camino. Ojo: NO se puede mirar _opsEnCurso ac�  el ipc lo sube para TODOS los m�todos,
+  // as� que ser�a siempre > 0 y esto no navegar�a nunca m�s.
   if (_loginEnCurso) return { ok: true, url: USER_SEARCH_URL, sinNavegar: true };
   if (window.location.href !== USER_SEARCH_URL) window.location.assign(USER_SEARCH_URL);
   return { ok: true, url: USER_SEARCH_URL };
@@ -1281,12 +1320,38 @@ async function crearUsuario(alias, password, options = {}) {
   return { ok: false, alias, error: 'sin_confirmacion', message: 'No se pudo confirmar la creación del usuario. Verificá en el casino antes de cargar.' };
 }
 
+async function _pedirSaldoAgenteFresco() {
+  if (!_saldoAgenteGuardado()) return false;
+  let canal = null;
+  try {
+    const previo = JSON.stringify(_saldoAgenteGuardado());
+    canal = new BroadcastChannel('updateBalance');
+    canal.postMessage('updateBalance');
+    const fin = now() + 1500;
+    while (now() < fin) {
+      await delay(100);
+      const g = _saldoAgenteGuardado();
+      if (g && JSON.stringify(g) !== previo) break;
+    }
+    return true;
+  } catch (_) { return false; }
+  finally { try { if (canal) canal.close(); } catch (_) {} }
+}
+
 // Devuelve el saldo del AGENTE (operador) sin tocar nada del usuario
 async function obtenerSaldoAgente(options = {}) {
   await cerrarModalSesionInvalida();
   if (pageNeedsLogin()) return { ok: false, needsLogin: true };
   await waitFor(() => readAgentBalance().raw, options.timeout || 6000).catch(()=>{});
-  return { ok: true, balance: readAgentBalance() };
+  const antes = readAgentBalance();
+  // Lo guardado es de la última carga hecha en ESTA PC. Se le pide a la página que lo actualice
+  // con el mismo aviso que ella se manda después de cada carga, y se espera un momento.
+  if (await _pedirSaldoAgenteFresco()) {
+    if (pageNeedsLogin()) return { ok: false, needsLogin: true };
+    const ahora = readAgentBalance();
+    if (ahora.raw) return { ok: true, balance: ahora };
+  }
+  return { ok: true, balance: antes };
 }
 
 // Inicia sesión en el backoffice de agentes inyectando usuario y clave.
@@ -1542,6 +1607,38 @@ function _filasMovDrex() {
     return { fecha: td[0], ms: _fechaMovDrex(td[0]), tipo: td[1], estado: td[2], cantidad: _montoMovDrex(td[3]), alias: td[4], balance: td[5] || '' };
   }).filter(function (f) { return f && Number.isFinite(f.ms); });
 }
+// Saldo en fichas del agente en esta misma pantalla (Juan, 26/12). La pestaña "Mi credito" lo muestra solo
+// ("ARS 16,917.36"), tambien cuando no hubo movimientos en el mes. Si no se dibujo, se toma el Balance del
+// movimiento mas nuevo, por fecha y no por posicion.
+function _saldoCreditoDrex(tablas) {
+  for (var i = 0; i < tablas.length; i++) {
+    var ths = tablas[i].querySelectorAll('th[role="columnheader"]');
+    if (ths.length !== 1 || !/cantidad|amount/i.test(ths[0].textContent || '')) continue;
+    var td = tablas[i].querySelector('tbody td'), raw = td ? normalizeText(td.textContent) : '';
+    if (/\d/.test(raw)) return { raw: raw, value: parseMoney(raw) };
+  }
+  return null;
+}
+function _saldoUltimoMovDrex(filas) {
+  var con = filas.filter(function (f) { return /\d/.test(f.balance || ''); });
+  if (!con.length) return null;
+  var u = con.reduce(function (a, f) { return f.ms > a.ms ? f : a; }, con[0]);
+  return { raw: u.balance, value: parseMoney(u.balance), fecha: u.fecha };
+}
+// "No hay cargas" se afirma SOLO con el cartel que ya vimos, tal cual y en esa tabla (Juan, 26/12: "ya no se va a
+// tomar como si fuera caso 1 sin evidencia"). Cualquier otra cosa es DESCONOCIDO y se muestra lo que decia la pagina.
+function _sinMovimientosDrex() {
+  return Array.prototype.slice.call(document.querySelectorAll('table')).some(function (t) {
+    return isVisible(t) && t.querySelectorAll('th[role="columnheader"]').length >= 5
+      && !t.querySelector('tbody td') && Array.prototype.slice.call(t.querySelectorAll('thead th')).some(function (th) {
+        return /^no se encontraron resultados\.?$/i.test(normalizeText(th.textContent));
+      });
+  });
+}
+function _loQueMuestraDrex() {
+  var caja = document.querySelector('[role="tabpanel"].active') || document.querySelector('.tab-content') || document.body;
+  return normalizeText((caja && (caja.innerText || caja.textContent)) || '').slice(0, 140);
+}
 async function leerMovimientosCredito(args) {
   args = args || {};
   if (_loginEnCurso) return { ok: false, ocupado: true, message: 'La ventana de Agentes esta entrando a la sesion.' };
@@ -1551,29 +1648,48 @@ async function leerMovimientosCredito(args) {
   }
   var desde = Number(args.desdeMs) || (now() - 6 * 3600000);
   var alias = String(args.alias || '').trim().toLowerCase();
+  var turno = ++_lecturas, cedio = function () { return _soltadas >= turno; };
   try {
     // 1) Que se dibuje la pestana y apretarla.
     var t0 = now(), tab = null;
     while (now() - t0 < 12000) {
+      if (cedio()) return CEDIDA;
       tab = Array.prototype.slice.call(document.querySelectorAll('button[role="tab"], .nav-link'))
         .filter(function (b) { return /movimientos de cr/i.test(b.textContent || ''); })[0] || null;
       if (tab) break;
       await delay(200);
     }
     if (!tab) return { ok: false, motivo: 'NO_APARECIO', message: 'No aparecio la pestana "Movimientos de credito".' };
+    // "Mi credito" ya esta dibujado al abrir: se le da un momento y se sigue.
+    var tc = now(), credito = null;
+    while (!(credito = _saldoCreditoDrex(document.querySelectorAll('table'))) && now() - tc < 3000 && !cedio()) await delay(150);
     if (tab.getAttribute('aria-selected') !== 'true') clickElement(tab);
     // 2) Esperar a que se dibuje la tabla y quede quieta.
-    var t1 = now(), firma = null, desdeQuieta = 0, filas = [];
+    var t1 = now(), firma = null, desdeQuieta = 0, filas = [], vacia = 0;
     while (now() - t1 < 15000) {
+      if (cedio()) return CEDIDA;
       filas = _filasMovDrex();
       var f = filas.map(function (x) { return x.fecha + x.alias + x.cantidad; }).join('|');
       if (f !== firma) { firma = f; desdeQuieta = now(); }
       if (filas.length && now() - desdeQuieta >= 800) break;
+      // El cartel tambien aparece un instante mientras carga: vale si sigue 2,5 s.
+      if (!filas.length && _sinMovimientosDrex()) { vacia = vacia || now(); if (now() - vacia >= 2500) break; } else vacia = 0;
       await delay(200);
     }
-    if (!filas.length) return { ok: true, filas: [], completo: false, paginas: 0, message: 'La tabla no mostro movimientos.' };
+    credito = _saldoCreditoDrex(document.querySelectorAll('table')) || credito;
+    var ultimo = _saldoUltimoMovDrex(filas);
+    var saldo = credito ? { balance: credito, fuente: 'mi credito' } : ultimo ? { balance: { raw: ultimo.raw, value: ultimo.value }, fuente: 'ultimo movimiento' } : {};
+    if (!filas.length && !vacia) {
+      if (pageIsBlocked()) return { ok: false, motivo: 'BLOQUEADA', pageError: true, message: 'El casino esta frenando la conexion' };
+      var ve = _loQueMuestraDrex();
+      return Object.assign({ ok: false, motivo: 'DESCONOCIDO', pantalla: ve,
+        message: ve ? 'Agentes mostro algo que NODO no conoce: "' + ve + '"' : 'Agentes dejo la pantalla en blanco' }, saldo);
+    }
+    // "completo" queda en false: el informe abre desde el primer dia del mes, no cubre lo anterior.
+    if (!filas.length) return Object.assign({ ok: true, filas: [], completo: false, paginas: 1, motivo: 'SIN_CARGAS',
+      message: 'No hay cargas registradas' }, saldo);
     var elegidas = filas.filter(function (x) { return x.ms >= desde && (!alias || String(x.alias).toLowerCase() === alias); });
-    return { ok: true, filas: elegidas, completo: filas[filas.length - 1].ms < desde, paginas: 1 };
+    return Object.assign({ ok: true, filas: elegidas, completo: filas[filas.length - 1].ms < desde, paginas: 1, ultimoMovimiento: ultimo }, saldo);
   } catch (e) {
     return { ok: false, motivo: 'ERROR', message: (e && e.message) ? e.message : String(e) };
   }
@@ -1595,7 +1711,8 @@ const api = {
   estadoPagina: status,
   // ⛔ Cancelar real + recuperación de flujo (portado de NexoBetaChan 1.0.82)
   recuperarFlujo: async () => { const flujo = await recuperarFlujoPendiente(); return status({ flujo }); },
-  abortarOperacion: () => { _abortOperacion = true; return { ok: true, message: 'Freno solicitado.' }; }
+  abortarOperacion: () => { _abortOperacion = true; return { ok: true, message: 'Freno solicitado.' }; },
+  soltarLectura: () => { _soltadas = _lecturas; return { ok: true }; }
 };
 // Métodos de operación: al arrancar uno se limpia un freno viejo (para que un ⛔ anterior no mate
 // la operación siguiente). recuperarFlujo/abortarOperacion/estadoPagina/obtenerSaldoAgente NO limpian.

@@ -69,6 +69,20 @@ function _drexGlobalLock(motivo){
   return true;
 }
 function _drexGlobalUnlock(){ window._drexGlobalBusy = false; window._drexGlobalBusyMotivo = null; window._drexGlobalBusyDesde = 0; }
+// Espera su turno en Agentes (26/12). La cola de cargas ya no deja huecos entre una y otra: sin esto, mirar las fichas
+// de un retiro o pagarlo por partes no encontraba nunca el momento. La cola deja pasar a uno entre carga y carga
+// (operation-execution.js). Devuelve true con el candado tomado, false si no se pudo en ese tiempo.
+window.nodoTomarAgentes = async function(motivo, maxMs, ocupado){
+  const limite = Date.now() + (Number(maxMs) || 20000);
+  while((ocupado && ocupado()) || !_drexGlobalLock(motivo)){
+    if(Date.now() > limite) return false;
+    window._nodoEsperaAgentes = Date.now();
+    await new Promise(function(r){ setTimeout(r, 300); });
+  }
+  window._nodoEsperaAgentes = 0;
+  return true;
+};
+function _hayCargasEnCola(){ return typeof window.nodoCargasEnCola === 'function' && window.nodoCargasEnCola() > 0; }
 // Qué está pasando, en una línea. Para el badge y para poder preguntarlo desde la consola.
 // Badge en vivo: qué está haciendo el agente, hace cuánto, y el botón para soltarlo. Aparece solo
 // si está tomado más de 2s (para no parpadear en cada operación corta).
@@ -139,7 +153,17 @@ function _trazaFin(estadoFinal, histId){
 }
 function _trazaCancelar(){
   window._traza.cancelada = true;
-  _trazaPaso('⛔ Cancelado por el operador · verificá en el casino si la operación llegó a aplicarse', 'warn');
+  // Mientras busca, todavía no se tocó plata: se corta en el acto. Si ya mandó la carga o el retiro hay que esperar
+  // lo que conteste el casino.
+  const _act = (window._drexCola && window._drexCola.activo && window._drexCola.activo.nombre) || '';
+  if(_act === 'cargarSaldo' || _act === 'retirarSaldo'){
+    _trazaPaso('⛔ Pediste cancelar, pero ya se había mandado al casino · esperando qué contesta', 'warn');
+    return;
+  }
+  _trazaPaso('⛔ Cancelado · no se había tocado plata', 'warn');
+  if(_act === 'buscarUsuario'){
+    try{ Promise.resolve(window.ctrlElectron.drexAutomation('abortarOperacion')).catch(function(){}); }catch(_e){}
+  }
 }
 function _trazaEl(){
   let el = document.getElementById('trazaStrip');
@@ -313,7 +337,7 @@ window.verDetalleError = function(histId){
     ['Operador',     h.operador || (ctx&&ctx.op) || '—'],
     ['PC',           h.pc_codigo || (ctx&&ctx.pc) || '—'],
     ['Solicitud',    h.solicitud_id ? ('#'+h.solicitud_id) : '—'],
-    ['Mov. Chunior', h.chunior_movimiento_id ? ('N° '+h.chunior_movimiento_id) : (ctx && /^d+$/.test(String(ctx.n||'')) ? ('N° '+ctx.n+(ctx.tabla ? ' · '+ctx.tabla : '')) : '— (no se anotó)')],
+    ['Mov. Chunior', h.chunior_movimiento_id ? ('N° '+h.chunior_movimiento_id) : (ctx && /^\d+$/.test(String(ctx.n||'')) ? ('N° '+ctx.n+(ctx.tabla ? ' · '+ctx.tabla : '')) : '— (no se anotó)')],
     ['ID historial', h.id||'—']
   ];
   if(ctx && ctx.ms!=null)      campos.push(['Duró', (ctx.ms/1000).toFixed(1)+'s hasta fallar']);
@@ -416,10 +440,8 @@ async function ejecutarOperacionManual(){
     toast("Ya hay una operación en curso, esperá que termine.", "yellow");
     return;
   }
-  if(!_drexGlobalLock('manual')){
-    toast("Hay otra operación corriendo en Agentes ahora mismo (portal u otra). Esperá a que termine.", "yellow");
-    return;
-  }
+  // Lo que no necesita el agente se revisa ANTES de tomarlo. Antes, sin usuario (o fuera de la app) se
+  // volvía con el candado tomado y Agentes quedaba "ocupado" hasta que alguien tocara Destrabar (16/12).
   if(!window.ctrlElectron){ alert("La automatización solo funciona en la app de escritorio."); return; }
   const usuario    = (document.getElementById("manualUsuario")?.value||"").trim();
   const montoRaw   = (document.getElementById("manualMonto")?.value||"").trim();
@@ -428,6 +450,20 @@ async function ejecutarOperacionManual(){
   const btnEjecutar = document.querySelector('button.btn-primary[onclick="ejecutarOperacionManual()"]');
 
   if(!usuario){ toast("Ingresá un usuario.","red"); return; }
+  if(!_drexGlobalLock('manual')){
+    // Con cargas en la cola espera su turno, en vez de hacer que el operador vuelva a tocar.
+    let turno = false;
+    if(_hayCargasEnCola()){
+      _operacionManualEnCurso = true;
+      if(btnEjecutar){ btnEjecutar.disabled = true; btnEjecutar.textContent = 'Esperando su turno…'; }
+      try{ turno = await window.nodoTomarAgentes('manual', 30000); }
+      finally{ _operacionManualEnCurso = false; if(btnEjecutar){ btnEjecutar.disabled = false; btnEjecutar.textContent = 'Ejecutar'; } }
+    }
+    if(!turno){
+      toast("Hay otra operación corriendo en Agentes ahora mismo (portal u otra). Esperá a que termine.", "yellow");
+      return;
+    }
+  }
 
   // Activar el lock + deshabilitar el botón visualmente
   _operacionManualEnCurso = true;
@@ -504,7 +540,7 @@ async function ejecutarOperacionManual(){
     toast("Abriendo backoffice...","blue");
     _trazaPaso('Abriendo sesión de Agentes...');
     if(!await ensureDrexSession()){ _trazaPaso('Falta sesión de Agentes','err'); _trazaFin('err'); toast("Sesión de backoffice requerida.","red"); return; }
-    _trazaPaso('Sesión de Agentes lista','ok');
+    if(window._drexPaginaError) _trazaPaso('Agentes muestra un error · volviendo a abrirlo','warn'); else _trazaPaso('Sesión de Agentes lista','ok');
 
     // ── BUSCAR + OPERAR con reintento ACOTADO ante error de página (403/CDN) o sesión caída ──
     // Adoptado del NODO hermano (la parte REAL de su bucle — su señal 'needsRetry' es lógica
@@ -528,13 +564,15 @@ async function ejecutarOperacionManual(){
         // CARGA: skipBalance → NO abrimos el modal acá. applyAmount (cargarSaldo)
         //        abre el modal UNA sola vez y lee pre (input 0) + post (input 1).
         // RETIRO: necesitamos el saldo antes para validar suficiencia → sin skip.
-        busqueda = await callDrex("buscarUsuario", usuario, { skipBalance: tipo === "CARGA" });
+        busqueda = await callDrex("buscarUsuario", usuario, { skipBalance: tipo === "CARGA", confirmarSaldo: tipo === "RETIRO" });
       } finally {
         _wdUnlock();
       }
 
+      // Canceló mientras buscaba: abajo, en el punto de cancelación, se registra y se suelta.
+      const _cancelo = !!(window._traza && window._traza.cancelada);
       // Página de error del CDN (403/404) en la BÚSQUEDA → refrescar y reintentar
-      if(busqueda && busqueda.pageError){
+      if(!_cancelo && busqueda && busqueda.pageError){
         if(intentoOp < MAX_REINTENTOS){
           if(res) res.innerHTML = '<div class="alert-box">↻ Agentes devolvió un error de página · reintentando ('+intentoOp+'/'+MAX_REINTENTOS+')...</div>';
           try{ await window.ctrlElectron.navigateAgent(); }catch(_e){}
@@ -546,7 +584,7 @@ async function ejecutarOperacionManual(){
       }
 
       // Sesión caída en la BÚSQUEDA → login y reintentar
-      if(busqueda && busqueda.needsLogin){
+      if(!_cancelo && busqueda && busqueda.needsLogin){
         if(res) res.innerHTML = '<div class="alert-box">🔐 Sesión de agentes caída · reingresá credenciales.</div>';
         _trazaPaso('Sesión de Agentes caída · reingresando...','warn');
         const reconectado = await ensureDrexSession();
@@ -554,7 +592,7 @@ async function ejecutarOperacionManual(){
         continue;
       }
 
-      if(!busqueda.exists){
+      if(!_cancelo && !busqueda.exists){
         const _fh = await registrarEnHistorial({usuario, tipo, monto:montoAbs, billetera_id:bil?bil.ID_BILLETERA:null, billetera_nombre:bil?bil.NOMBRE_VISIBLE:null, origen:'MANUAL', estado:'ERROR', notas:_errNotas('USUARIO_NO_ENCONTRADO','Usuario no encontrado',{paso:'buscar usuario', pedido:montoAbs})});
         if(res) res.innerHTML = '<div class="err-box">❌ <b>'+escapeHtml(usuario)+'</b> no existe en el casino.</div>';
         _trazaPaso(usuario+' NO existe en Agentes','err'); _trazaFin('err', _fh&&_fh.id);
@@ -564,7 +602,7 @@ async function ejecutarOperacionManual(){
       // RETIRO: chequeo de saldo previo
       // V15.2: si Agentes devuelve sólo "ARS" sin número, NO lo tomamos como saldo 0.
       // Eso era un falso bloqueo. Sólo bloqueamos cuando el saldo leído tiene dígitos reales.
-      if(tipo === "RETIRO"){
+      if(!_cancelo && tipo === "RETIRO"){
         const saldoRaw = String(busqueda.balance?.raw || "");
         const saldo = busqueda.balance?.value ?? null;
         const saldoConfiable = /\d/.test(saldoRaw) && typeof saldo === "number" && Number.isFinite(saldo);
@@ -576,7 +614,7 @@ async function ejecutarOperacionManual(){
         }
       }
 
-      _trazaPaso(usuario+' encontrado'+(busqueda.balance?.raw?(' · saldo '+busqueda.balance.raw.trim()):''), 'ok');
+      if(!_cancelo) _trazaPaso(usuario+' encontrado'+(busqueda.balance?.raw?(' · saldo '+busqueda.balance.raw.trim()):''), 'ok');
 
       // Punto de CANCELACIÓN seguro: si el operador canceló mientras buscábamos, NO aplicamos
       // la carga (todavía no se tocó plata). Libera el panel y avisa.

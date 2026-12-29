@@ -13,7 +13,38 @@ function createAutomationService({ agents, backends, requests, env = process.env
     return 40000; // antes 60s
   }
 
+  // Cancelar durante la búsqueda suelta al operador en el acto: buscar no mueve plata. Una carga o un retiro ya
+  // mandados NO se sueltan acá: hay que leer qué contestó el casino.
+  let soltarBusqueda = null;
+  // Una lectura de fondo que todavía está abriendo su pantalla también se suelta si entra una operación: la página no
+  // puede cortarla porque aún no la recibió.
+  const LECTURAS_DE_FONDO = new Set(['obtenerSaldoAgente', 'leerMovimientosCredito']);
+  let lecturas = 0, soltadas = 0;
   function sendAutomation(method, ...args) {
+    if (method === 'soltarLectura') {
+      soltadas = lecturas;
+      return requests.pending.size ? enviar(method, ...args) : Promise.resolve({ ok: true });
+    }
+    if (method === 'abortarOperacion') {
+      const soltar = soltarBusqueda;
+      // Sin una orden en la página no hay qué frenar, y un freno que llega tarde cortaría la operación siguiente.
+      if (!soltar || requests.pending.size) enviar(method, ...args).catch(() => {});
+      if (soltar) soltar();
+      return Promise.resolve({ ok: true, message: 'Freno solicitado.' });
+    }
+    if (method !== 'buscarUsuario') return enviar(method, ...args);
+    let cancelada = false, soltar;
+    const cancelar = new Promise(listo => {
+      soltar = () => { cancelada = true; listo({ ok: false, cancelada: true, exists: false, message: 'Búsqueda cancelada.' }); };
+    });
+    soltarBusqueda = soltar;
+    const corrida = enviar.call({ cancelada: () => cancelada }, method, ...args);
+    corrida.catch(() => {});   // si ya se soltó, su final no le importa a nadie
+    return Promise.race([corrida, cancelar]).finally(() => { if (soltarBusqueda === soltar) soltarBusqueda = null; });
+  }
+
+  function enviar(method, ...args) {
+    const quien = this, turno = LECTURAS_DE_FONDO.has(method) ? ++lecturas : 0;
     const win = agents.get();
     // Mientras el login está en vuelo, la ventana no se navega (D-101, ver agent-window.js).
     // Se marca acá porque es el único lugar por donde pasan todas las llamadas al preload, así
@@ -39,7 +70,11 @@ function createAutomationService({ agents, backends, requests, env = process.env
     // Antes de mandar nada, esperar a que el preload de esa ventana avise que ya escucha: si no,
     // la orden se manda al vacio y muere en el timeout. No rechaza nunca — si el saludo no llega,
     // se sigue igual que antes.
-    const corrida = preNav.then(async () => {
+    const corrida = preNav.then(async (nav) => {
+      // La página del casino es una de error: no hay a quién mandarle la orden. El panel ya sabe qué hacer con pageError.
+      if (nav && nav.blocked) return { ok: false, pageError: true, exists: false, balance: null, message: 'El casino está frenando la conexión. Probá de nuevo en ' + nav.segundos + ' segundos.' };
+      if (quien && quien.cancelada && quien.cancelada()) return { ok: false, cancelada: true, exists: false };
+      if (turno && soltadas >= turno) return { ok: false, ocupado: true, motivo: 'CEDIDA', message: 'Hay una operación en curso: se lee después.' };
       if (agents.preloadReady) await agents.preloadReady();
       return requests.run(win.webContents, 'drex:automation:run', { method, args }, automationTimeoutFor(method), 'Timeout: la automatización tardó demasiado.');
     });

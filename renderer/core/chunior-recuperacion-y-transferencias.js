@@ -13,7 +13,7 @@ window.liberarLockAgentes = function(){
   try{ window._operacionManualEnCurso = false; }catch(_e){}
   try{ window._cotejoDeclarando = false; }catch(_e){}
   try{ window._drexSinSesion = false; }catch(_e){}                     // el cortacircuitos de sesión
-  try{ if(window._drexCola){ window._drexCola.activo = null; window._drexCola.pendientes = 0; } }catch(_e){}
+  try{ if(window._drexCola){ window._drexCola.activo = null; window._drexCola.pendientes = 0; window._drexCola.reales = 0; } }catch(_e){}
   try{ document.body.classList.remove('op-portal-en-curso'); delete document.body.dataset.opSolicitud; }catch(_e){}
   try{ if(typeof _wdUnlock==='function'){ let g=0; while(typeof _watchdog!=='undefined' && _watchdog && _watchdog.busy>0 && g++<20) _wdUnlock(); } }catch(_e){}
   try{ _agentesBadgePintar(); }catch(_e){}
@@ -36,6 +36,7 @@ async function verificarSaldoRetiroOcioso(){
   try{
     try{ if(localStorage.getItem('nodo_saldo_ocioso_off')==='1') return; }catch(_e){}
     if(window._drexGlobalBusy) return; // candado maestro: cualquier operación lo toma
+    if(typeof window.nodoCargasEnCola === 'function' && window.nodoCargasEnCola() > 0) return;   // primero las cargas que ya se aceptaron
     if(typeof _loteEnCurso!=='undefined' && _loteEnCurso) return;
     if(typeof _operacionManualEnCurso!=='undefined' && _operacionManualEnCurso) return;
     if(typeof _watchdog!=='undefined' && _watchdog && _watchdog.busy>0) return;
@@ -119,10 +120,11 @@ async function verificarSaldoRetiroOcioso(){
           if(confirmado){
             const sid = objetivo.ID || objetivo.SOLICITUD_ID || objetivo.ID_SOLICITUD;
             const _saldoTxt = (raw2||money(saldo2)).trim();
+            const _motivo = (window.nodoMotivoFichas && window.nodoMotivoFichas(usuario, saldo2, monto)) || 'Las fichas de tu usuario no alcanzan para ese monto.';
             try{
               await window.actualizarSolicitudPortal(sid, 'RECHAZADA', {
                 etapa: 'AUTO_RECHAZO_SIN_SALDO',
-                motivo: 'Sin fichas para retirar (saldo '+_saldoTxt+', confirmado x2)'
+                motivo: _motivo   // lo lee el jugador; cómo se leyó queda en el historial, acá abajo
               });
               // Al historial. Antes esto sólo salía como toast: se veía tres segundos y se perdía,
               // y después no había forma de saber por qué se le habia rechazado el retiro a alguien.
@@ -139,7 +141,7 @@ async function verificarSaldoRetiroOcioso(){
                   + (objetivo.TITULAR?(' · titular declarado: '+objetivo.TITULAR):'')
                   + ' · se le avisó por el chat'
               }); }catch(_e){}
-              try{ await notificarUsuarioEnChat(usuario, '❌ No pudimos procesar tu retiro: no figurás con fichas disponibles para retirar. Si creés que es un error, escribinos por acá.'); }catch(_e){}
+              try{ await notificarUsuarioEnChat(usuario, window.nodoAvisoRechazo ? window.nodoAvisoRechazo('RETIRO', monto, _motivo) : '❌ '+_motivo); }catch(_e){}
               toast('❌ Retiro de '+usuario+' rechazado · SIN fichas (saldo '+_saldoTxt+', confirmado x2)', 'red');
             }catch(_e){}
           } else {
@@ -202,8 +204,10 @@ window.revisarFichasRetiro = function(opciones){
         window.NodoSalud?.record('RETIROS', 'CONNECTED', 'DEGRADED', { code:'AGENTE_OCUPADO' });
         return { error: 'El agente está ocupado con otra operación. Probá de nuevo en un momento.', ocupado: true, motivo: 'ocupado' };
       }
-      await new Promise(function(r){ setTimeout(r, 1500); });
+      window._nodoEsperaAgentes = Date.now();   // la cola de cargas le deja el lugar entre una y otra
+      await new Promise(function(r){ setTimeout(r, 300); });
     }
+    window._nodoEsperaAgentes = 0;
     _wdLock();
     try{
       const l = await leerFichasJugador(usuario);
@@ -301,7 +305,7 @@ async function _correrFichasLlegada(){
 async function leerFichasJugador(usuario){
   const salud = window.NodoSalud?.begin('RETIROS');
   let b;
-  try{ b = await callDrex('buscarUsuario', usuario, { skipBalance:false }); }
+  try{ b = await callDrex('buscarUsuario', usuario, { skipBalance:false, confirmarSaldo:true }); }
   catch(e){
     salud?.reply(e);
     return { motivo:'sin_respuesta', error:'El casino no contestó. Probá de nuevo.' };
@@ -337,27 +341,48 @@ window.leerFichasJugador = leerFichasJugador;
 // Trigger conservador cada 90s (gated por TODOS los guards + 5 min por usuario).
 try{ setInterval(function(){ try{ verificarSaldoRetiroOcioso(); }catch(_e){} }, 90000); }catch(_e){}
 
-function abrirModalTransferirBilleteras(){
+async function abrirModalTransferirBilleteras(){
   if(!window.chunior){ toast("Chunior no disponible", "red"); return; }
-  const bilsConUid = billeteras.filter(function(b){ return b.CHUNIOR_UID && normalizar(b.ACTIVA)==='SI' && normalizar(b.ESTADO||'ACTIVA') !== 'FUSIONADA'; });
-  if(!bilsConUid.length){
+  if(window._nodoAbriendoTransferir) return;
+  window._nodoAbriendoTransferir = true;
+  // Las cuentas salen del formulario de Chunior (todas, también ERROR aunque no esté arriba ni en el admin).
+  // Si Chunior no contesta, quedan las billeteras de NODO como antes.
+  let cuentas = [];
+  try{
+    toast('Leyendo las billeteras de Chunior…', 'blue');
+    const r = await leerCuentasInternasChunior();
+    if(r && r.ok) cuentas = r.cuentas;
+    else console.warn('[transferir] cuentas de Chunior:', r && r.error);
+  }catch(e){ console.warn('[transferir] cuentas de Chunior:', e && e.message); }
+  finally{ window._nodoAbriendoTransferir = false; }
+  const porUid = {};
+  (billeteras||[]).forEach(function(b){ if(b.CHUNIOR_UID && normalizar(b.ESTADO||'ACTIVA') !== 'FUSIONADA' && (!porUid[String(b.CHUNIOR_UID)] || normalizar(b.ACTIVA)==='SI')) porUid[String(b.CHUNIOR_UID)] = b; });
+  const saldoChu = window.__nodoChuniorWalletSaldoByUid || {};
+  if(!cuentas.length){
+    cuentas = Object.keys(porUid).filter(function(uid){ return normalizar(porUid[uid].ACTIVA)==='SI'; })
+      .map(function(uid){ return { uid:uid, nombre:porUid[uid].NOMBRE_VISIBLE || '—' }; });
+  }
+  if(!cuentas.length){
     abrirModal('🔀 Transferir entre billeteras',
-      '<div class="err-box">No hay billeteras con UID de Chunior. Sincronizá primero.</div>',
+      '<div class="err-box">No pude leer las billeteras de Chunior. Revisá que Chunior esté abierto y probá de nuevo.</div>',
       function(){ cerrarModal(); }, 'Entendido');
     return;
   }
+  const nombreDe = function(uid){ const c = cuentas.find(function(x){ return String(x.uid) === String(uid); }); return (c && c.nombre) || (porUid[uid] && porUid[uid].NOMBRE_VISIBLE) || ('Chunior ' + uid); };
 
   function buildOpts(){
-    return bilsConUid.map(function(b){
-      return '<option value="' + escapeHtml(String(b.ID_BILLETERA)) + '">' +
-             escapeHtml(b.NOMBRE_VISIBLE || '—') + ' · ' + money(b.SALDO || 0) +
+    return cuentas.map(function(c){
+      const b = porUid[String(c.uid)];
+      const saldo = b ? Number(b.SALDO || 0) : (Object.prototype.hasOwnProperty.call(saldoChu, String(c.uid)) ? Number(saldoChu[String(c.uid)]) : null);
+      return '<option value="' + escapeHtml(String(c.uid)) + '">' +
+             escapeHtml(c.nombre || '—') + (saldo !== null && Number.isFinite(saldo) ? ' · ' + money(saldo) : '') +
              '</option>';
     }).join('');
   }
 
   abrirModal(
     '🔀 Transferir entre billeteras',
-    '<div style="color:#c0cad8;font-size:13px;margin-bottom:10px">Mover fichas de una billetera a otra (útil para corregir cargas que quedaron en la billetera ERROR).</div>' +
+    '<div style="color:#c0cad8;font-size:13px;margin-bottom:10px">Mover fichas de una billetera a otra (útil para corregir cargas que quedaron en la billetera ERROR). Están todas las billeteras de Chunior.</div>' +
     '<label style="color:#c0cad8;font-size:12px;font-weight:700">BILLETERA ORIGEN (sale plata)</label>' +
     '<select id="transferOrigen"><option value="">— Elegí origen —</option>' + buildOpts() + '</select>' +
     '<label style="color:#c0cad8;font-size:12px;font-weight:700">BILLETERA DESTINO (entra plata)</label>' +
@@ -385,11 +410,9 @@ function abrirModalTransferirBilleteras(){
         if(resEl) resEl.innerHTML = '<span style="color:var(--red);font-size:12px">Monto inválido.</span>'; return;
       }
 
-      const bilOrigen  = billeteras.find(function(b){ return String(b.ID_BILLETERA) === String(origenId); });
-      const bilDestino = billeteras.find(function(b){ return String(b.ID_BILLETERA) === String(destinoId); });
-      if(!bilOrigen?.CHUNIOR_UID || !bilDestino?.CHUNIOR_UID){
-        if(resEl) resEl.innerHTML = '<span style="color:var(--red);font-size:12px">Alguna billetera no tiene UID de Chunior.</span>'; return;
-      }
+      // El valor elegido es el N° de la cuenta en Chunior. La billetera de NODO, si la hay, es para el asiento.
+      const bilOrigen  = Object.assign({ CHUNIOR_UID:String(origenId) }, porUid[String(origenId)] || {}, { NOMBRE_VISIBLE:nombreDe(origenId) });
+      const bilDestino = Object.assign({ CHUNIOR_UID:String(destinoId) }, porUid[String(destinoId)] || {}, { NOMBRE_VISIBLE:nombreDe(destinoId) });
 
       if(btn){ btn.disabled = true; btn.textContent = "Transfiriendo..."; }
       if(resEl) resEl.innerHTML = '<span class="small">Aplicando en Chunior...</span>';

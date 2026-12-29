@@ -87,7 +87,9 @@ test('otra cuenta de la misma persona cobró a la misma cuenta hace 3 h: se avis
   assert.equal(r.origen, 'MISMA_PERSONA');
   assert.equal(r.otroUsuario, 'cuentauno');
   assert.equal(r.porCuenta, true);
-  assert.match(r.mensaje, /^Retiro 24 hs: ya se hizo un retiro desde el usuario cuentauno (hoy|ayer) a las \d\d:\d\d, a la misma cuenta de cobro\. Podés volver a pedir (hoy|mañana) a las \d\d:\d\d\.$/);
+  // Al jugador no se le nombra el otro usuario (Juan, 17/12): dice a qué cuenta, cuándo y la regla.
+  assert.match(r.mensaje, /^Retiro cada 24 hs: (hoy|ayer) a las \d\d:\d\d ya se pagó un retiro a esta cuenta de cobro\. Se puede retirar una vez cada 24 horas por persona, aunque sea desde otro usuario\. Podés volver a pedir (hoy|mañana) a las \d\d:\d\d\.$/);
+  assert.doesNotMatch(r.mensaje, /cuentauno/);
   assert.ok(salud.some((s) => s[2] === 'RETIRO_24H_MISMA_PERSONA'));
 });
 
@@ -97,7 +99,8 @@ test('con otra cuenta de cobro pero el mismo titular (con y sin tilde) también 
   const r = await c.verificarRetiro24h('cuentados', { destino: CBU, titular: 'Nombre Ficticio Lopez' });
   assert.equal(r.origen, 'MISMA_PERSONA');
   assert.equal(r.porCuenta, false);
-  assert.match(r.mensaje, /a nombre del mismo titular\./);
+  assert.match(r.mensaje, /ya se pagó un retiro a nombre de este titular\./);
+  assert.doesNotMatch(r.mensaje, /cuentatres/);
 });
 
 test('otro titular que empieza igual no es la misma persona; un retiro en partes o sacado de la blacklist tampoco cuenta', async () => {

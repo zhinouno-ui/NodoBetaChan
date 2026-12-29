@@ -481,6 +481,40 @@ async function _cambiarBilleteraChunior(movId, nuevoChuniorUid){
 
 // Transferir fichas de una billetera a otra en Chunior (form /movimientointerno/add/).
 // Devuelve {ok, error?}.
+// Las cuentas que Chunior deja elegir en "Movimiento entre billeteras", tal cual las tiene Chunior.
+// Juan, 16/12: la ventana de transferir sólo ofrecía las billeteras de NODO, que salen de la pantalla de
+// fichas, y ahí no están las cuentas que no mueven fichas (en EYF "F Error" y "OFI F"): los operadores no
+// podían mandar a ERROR desde NODO y lo hacían a mano en Chunior. Se lee el mismo formulario donde se
+// transfiere, así lo que se puede elegir es exactamente lo que Chunior acepta. 5 minutos de memoria.
+async function leerCuentasInternasChunior(opts){
+  opts = opts || {};
+  const mem = window._nodoCuentasInternas;
+  if(!opts.forzar && mem && mem.lista && mem.lista.length && Date.now() - mem.ms < 5 * 60000) return { ok:true, cuentas:mem.lista, deMemoria:true };
+  if(!window.chunior) return { ok:false, error:'Ventana de Chunior no disponible' };
+  try{
+    const cur = await window.chunior.getUrl().catch(function(){ return ''; });
+    if(String(cur||'').indexOf('/movimientointerno/add') < 0) await window.chunior.navigate(CHUNIOR_BASE + '/transacciones/movimientointerno/add/');
+  }catch(e){ return { ok:false, error:'No se pudo abrir Chunior' }; }
+  const t0 = Date.now();
+  while(Date.now() - t0 < 10000){
+    const r = await window.chunior.exec(
+      '(function(){var vistos={},out=[];' +
+      '["id_cuenta_origen","id_cuenta_destino"].forEach(function(id){var s=document.getElementById(id); if(!s) return;' +
+      ' Array.prototype.forEach.call(s.options,function(o){ if(!o.value||vistos[o.value]) return; vistos[o.value]=1;' +
+      '  var t=(o.textContent||o.text||"").trim(); var m=t.match(/^(\\d+)\\s*-\\s*(.+)$/);' +
+      '  out.push({uid:String(o.value), nombre:(m?m[2].trim():t)}); }); });' +
+      'return out;})()'
+    ).catch(function(){ return null; });
+    if(Array.isArray(r) && r.length){
+      window._nodoCuentasInternas = { ms:Date.now(), lista:r };
+      return { ok:true, cuentas:r };
+    }
+    await new Promise(function(ok){ setTimeout(ok, 300); });
+  }
+  return { ok:false, error:'No apareció la lista de billeteras de Chunior' };
+}
+window.leerCuentasInternasChunior = leerCuentasInternasChunior;
+
 async function _transferirEntreBilleterasChunior(origenUid, destinoUid, monto, notas){
   if(!window.chunior) return { ok:false, error:'Ventana de Chunior no disponible' };
   const url = CHUNIOR_BASE + '/transacciones/movimientointerno/add/';

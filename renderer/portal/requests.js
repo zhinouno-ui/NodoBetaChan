@@ -316,7 +316,8 @@ async function cargarSolicitudesPortal(silencioso=false){
               titular: s.TITULAR || s.NOMBRE_COMPLETO || (meta&&meta.titular) || '',
               // CBU/alias SOLO de retiros: en una carga ese campo es NUESTRA billetera.
               cbu: esRet ? String(s.CBU||s.CVU||s.CBU_ALIAS||s.DESTINO||(meta&&(meta.cbu||meta.destino))||'').trim() : '',
-              fecha: s.FECHA_CREACION || s.FECHA || undefined
+              fecha: s.FECHA_CREACION || s.FECHA || undefined,
+              solicitudId: sid   // cuenta una sola vez aunque NODO se reabra (ver _jugAplicarDato)
             };
             if(dato.telefono || dato.titular || dato.cbu) _tandaJug.push([u, dato]);
           });
@@ -338,6 +339,9 @@ async function cargarSolicitudesPortal(silencioso=false){
       // Llegó un retiro: se le revisan las fichas en el momento, sin esperar a que el agente quede ocioso
       // (Juan, 23/11). Sin await: la bandeja ya está en pantalla y la lectura se dibuja cuando vuelve.
       try{ if(deps.window.revisarFichasAlLlegar) deps.window.revisarFichasAlLlegar(deps.V154P.solicitudes); }catch(_e){}
+      // Llegó una carga: se averigua si le toca el bono, para que al abrir el cartel ya se sepa (26/12).
+      try{ if(deps.window.nodoPromoAlLlegar) deps.window.nodoPromoAlLlegar(deps.V154P.solicitudes); }catch(_e){}
+      try{ if(deps.window.nodoCartelPreparar) deps.window.nodoCartelPreparar(); }catch(_e){}
       // NODO en Discord: los renglones se rearman con lo que acaba de llegar.
       try{ if(deps.window.actualizarPresenciaDiscord) deps.window.actualizarPresenciaDiscord(); }catch(_e){}
       // Alertas de retiro (bono sin liberar / CBU compartido): async y cacheadas 60 s.

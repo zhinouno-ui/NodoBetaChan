@@ -36,6 +36,30 @@ const api = {};
       texto:'Ya te rechazamos ese mismo titular ("'+titular+'"). Poné el nombre completo real del titular de la cuenta, o escribinos por soporte.' };
     return null;
   };
+  // ── Lo que lee el jugador cuando algo no sale (Juan, 26/12) ─────────────────────────────────────────────────
+  // Recibía "Sin fichas para retirar (saldo ARS 0.00, confirmado x2)". Ahora: qué pidió, por qué no salió y qué revisar.
+  // El Portal los reconoce por cómo empiezan ("❌ No pudimos…", "Revisamos tu usuario…") y ofrece cómo seguir: si se
+  // cambia el comienzo, cambiarlo también en casoDe del Portal.
+  api.nodoAvisoRechazo = function(tipo, monto, motivo){
+    const t = String(tipo||'').toUpperCase(), m = Math.abs(Number(monto)||0), cuanto = m ? ' de $'+Math.round(m).toLocaleString('es-AR') : '';
+    return '❌ '+(t==='RETIRO' ? 'No pudimos pagar tu retiro'+cuanto : t==='CARGA' ? 'No pudimos acreditar tu carga'+cuanto
+      : /CLAVE/.test(t) ? 'No pudimos cambiar tu clave' : 'No pudimos resolver tu pedido')+'.\n'+String(motivo||'').trim();
+  };
+  // Con las fichas que se leyeron. '' = no se leyeron o alcanzaban: ahí no se afirma ningún número.
+  api.nodoMotivoFichas = function(usuario, saldo, monto){
+    const u = String(usuario||'').trim(), n = saldo===null||saldo===undefined||saldo==='' ? NaN : Math.floor(Number(saldo)), pidio = Math.abs(Number(monto)||0);
+    if(!u || !Number.isFinite(n) || n < 0 || (pidio && n >= pidio)) return '';
+    const num = function(v){ return Math.round(v).toLocaleString('es-AR'); };
+    const min = Number(deps.window.nodoMinimoRetiro ? deps.window.nodoMinimoRetiro() : 0) || 0;
+    const tiene = 'Revisamos tu usuario '+u+' y tiene '+num(n)+(n===1 ? ' ficha' : ' fichas');
+    if(min && n >= min) return tiene+': menos de lo que pediste. Podés pedir desde $'+num(min)+' hasta esa cantidad.';
+    return tiene+'.'+(min ? ' El retiro mínimo es de $'+num(min)+'.' : '')+' Si en el juego entraste con otro usuario, las fichas están en ese.';
+  };
+  // Las fichas de un retiro abierto, si se leyeron hace poco.
+  function _fichasLeidas(usuario){
+    const c = (deps.window._retiroSaldoCheck||{})[String(usuario||'').toLowerCase()];
+    return c && c.confiable && typeof c.saldo==='number' && Date.now()-Number(c.ts||0) < 10*60*1000 ? c.saldo : null;
+  }
   // Interruptor de apagado. Esto rechaza SOLO y le escribe al cliente: si alguna vez se equivoca,
   // tiene que poder frenarse en el momento y no esperar a una release.
   //   apagar  → window.autoRechazoPortal(false)      (queda apagado también al reiniciar)
@@ -61,7 +85,7 @@ const api = {};
       const titular = String(s.TITULAR||s.NOMBRE_COMPLETO||'').trim();
       try{
         await deps.actualizarSolicitudPortal(String(id), 'RECHAZADA', {
-          etapa:'AUTO_RECHAZO', motivo_rechazo:r.motivo, observacion:r.texto, operador:'AUTO'
+          etapa:'AUTO_RECHAZO', motivo_rechazo:r.motivo, observacion:r.texto, motivo:r.texto, operador:'AUTO'
         });
         deps.window.marcarTitularRechazado(s.USUARIO, titular, r.motivo);
         s.ESTADO='RECHAZADA';
@@ -70,7 +94,7 @@ const api = {};
         // así que el id y 'RECHAZADA' nunca se usaron — señal de que nadie lo había revisado.
         // Si no tiene conversación se le abre una (Juan, 2/11): antes se frenaba por D-92 y el
         // motivo del rechazo no le llegaba.
-        try{ await deps.window.avisarJugadorEnChat(s.USUARIO, '❌ '+r.texto, { crearSiNoHay:false }); }catch(_e){}
+        try{ await deps.window.avisarJugadorEnChat(s.USUARIO, api.nodoAvisoRechazo(s.TIPO||s.TIPO_SOLICITUD, s.MONTO_DECLARADO||s.MONTO, r.texto), { crearSiNoHay:false }); }catch(_e){}
         // Detalle completo: por qué se rechazó, qué había declarado y qué se le respondió. Sin esto
         // el historial dice "RECHAZADA" y nadie puede reconstruir el caso cuando el cliente vuelve.
         try{ await deps.registrarEnHistorial({ usuario:s.USUARIO, tipo:String(s.TIPO||'CARGA'), monto:Number(s.MONTO_DECLARADO||0),
@@ -297,6 +321,27 @@ const api = {};
     }).catch(function(){ return null; });
   };
 
+  // Rechazar con un motivo ya elegido (los motivos rápidos del cartel nuevo de Aprobar). Es lo mismo que el
+  // botón "Rechazar" del cartel de rechazo, y avisa si no se pudo: antes, si la base no contestaba, igual
+  // decía "Solicitud rechazada" y le avisaba al jugador. → { ok }
+  api.v154pRechazarConMotivo = async function(id, motivo){
+    const s = (deps.V154P.solicitudes||[]).find(function(x){ return String(x.ID||x.SOLICITUD_ID||0)===String(id); });
+    const m = String(motivo||'').trim() || "No pudimos procesar tu solicitud. Escribinos por el chat y lo resolvemos.";
+    let r = null;
+    try{ r = await deps.actualizarSolicitudPortal(id, "RECHAZADA", {etapa:"RECHAZADA_PANEL", motivo:m}); }
+    catch(e){ r = { error: e }; }
+    if(r && r.error){
+      try{ console.warn('[rechazo]', r.error); }catch(_e){}
+      deps.toast("No se pudo rechazar. Probá de nuevo.","red");
+      return { ok:false };
+    }
+    const usuario = s&&(s.USUARIO||s.USUARIO_JUGADOR||"");
+    try{ if(usuario) await deps.notificarUsuarioEnChat(usuario, api.nodoAvisoRechazo(s.TIPO||s.TIPO_SOLICITUD, s.MONTO_DECLARADO||s.MONTO, m)); }catch(_e){}
+    deps.toast("Solicitud rechazada","red");
+    try{ await deps.cargarSolicitudesPortal(true); }catch(_e){}
+    return { ok:true };
+  };
+
   api.v154pRechazarSolicitud = function(id){
     const s = (deps.V154P.solicitudes||[]).find(function(x){ return String(x.ID||x.SOLICITUD_ID||0)===String(id); });
     // Motivos rápidos: el usuario los VE en el portal (pantalla Estado), así que tienen que servirle.
@@ -305,7 +350,7 @@ const api = {};
     // donde cobra), así que "no nos llegó tu transferencia" no tiene sentido ahí (docs/FLUJOS.md).
     const _esRetiro = String((s&&(s.TIPO||s.TIPO_SOLICITUD))||'').toUpperCase()==='RETIRO';
     const _rap = _esRetiro ? [
-      "Las fichas de tu usuario no alcanzan para ese monto.",
+      api.nodoMotivoFichas(s.USUARIO, _fichasLeidas(s.USUARIO), s.MONTO_DECLARADO||s.MONTO) || "Las fichas de tu usuario no alcanzan para ese monto.",
       "El titular de la cuenta donde cobrás no coincide. Escribinos por el chat.",
       "La cuenta de cobro (alias o CBU) no es válida. Revisala y volvé a pedir el retiro.",
       "No pudimos procesar el retiro ahora. Escribinos por el chat y lo resolvemos."
@@ -315,8 +360,8 @@ const api = {};
       "Comprobante repetido / ya usado.",
       "Los datos del titular no coinciden. Escribinos por el chat."
     ];
-    const _rapHtml = _rap.map(function(t){
-      return '<button type="button" class="mini-btn" style="margin:2px;font-size:11px" data-t="'+t.replace(/"/g,'&quot;')+'" onclick="var e=document.getElementById(\'v154pRechObs\'); if(e) e.value=this.getAttribute(\'data-t\');">'+deps.escapeHtml(t.split(".")[0])+'</button>';
+    const _rapHtml = _rap.map(function(t, i){
+      return '<button type="button" class="mini-btn" style="margin:2px;font-size:11px" data-t="'+deps.escapeHtml(t)+'" onclick="var e=document.getElementById(\'v154pRechObs\'); if(e) e.value=this.getAttribute(\'data-t\');">'+deps.escapeHtml(_esRetiro && !i ? 'Las fichas no alcanzan' : t.split(".")[0])+'</button>';
     }).join("");
     // Bloquear el titular a mano. El auto-rechazo cubre sólo criterios DUROS (datos nuestros, sin
     // letras, el propio usuario, reincidencia). Todo lo demás —"asdasd", un nombre inventado, el
@@ -333,6 +378,7 @@ const api = {};
          + (_yaBloq ? 'Ya está bloqueado — si lo vuelve a mandar, se le rechaza solo.'
                     : 'Si lo vuelve a mandar igual, se le rechaza solo y no te llega.')+'</div></span></label>')
       : '';
+    let _sinMotivo = false;
     deps.abrirModal("Rechazar solicitud #"+id,
       // Si ya se la cargó, esto NO es un rechazo. Sale del rechazo y la cierra bien. SÓLO en cargas: en un
       // retiro lo cerraba como ACREDITADA y le decía al jugador "Tu carga ya está acreditada" (docs/FLUJOS.md).
@@ -348,21 +394,25 @@ const api = {};
       '<div style="display:flex;flex-wrap:wrap;gap:2px;margin-top:3px">'+_rapHtml+'</div>'+
       _bloqHtml,
       async function(){
-        const motivo = ((deps.document.getElementById("v154pRechObs")||{}).value||"").trim()
-          || "No pudimos procesar tu solicitud. Escribinos por el chat y lo resolvemos.";
+        const escrito = ((deps.document.getElementById("v154pRechObs")||{}).value||"").trim();
+        // Uno de cada cinco rechazos salía sin explicación: el jugador no sabe qué hacer y vuelve a escribir. Se le
+        // recuerda una vez; si igual no hay motivo, se rechaza.
+        if(!escrito && !_sinMotivo){
+          _sinMotivo = true;
+          deps.toast("Tocá un motivo: sin eso el jugador no sabe qué hacer y vuelve a preguntar. Si no hay, tocá Rechazar de nuevo.","yellow");
+          return;
+        }
+        const motivo = escrito || "No pudimos procesar tu solicitud. Escribinos por el chat y lo resolvemos.";
         // Se lee ANTES de cerrar el modal: después el checkbox ya no existe en el DOM.
         const _bloq = !!(deps.document.getElementById("v154pBloqTitular") && deps.document.getElementById("v154pBloqTitular").checked);
         deps.cerrarModal();
         try{
-          await deps.actualizarSolicitudPortal(id, "RECHAZADA", {etapa:"RECHAZADA_PANEL", motivo});
+          const r = await api.v154pRechazarConMotivo(id, motivo);
           const usuario = s&&(s.USUARIO||s.USUARIO_JUGADOR||"");
-          if(_bloq && _tit && deps.window.marcarTitularRechazado){
+          if(r.ok && _bloq && _tit && deps.window.marcarTitularRechazado){
             deps.window.marcarTitularRechazado(usuario, _tit, 'BLOQUEADO_POR_OPERADOR');
             try{ deps.toast('🚫 Titular "'+_tit+'" bloqueado para '+usuario,'yellow'); }catch(_e){}
           }
-          if(usuario) await deps.notificarUsuarioEnChat(usuario, "❌ Tu solicitud fue rechazada.\n📝 Motivo: "+motivo);
-          deps.toast("Solicitud rechazada","red");
-          try{ await deps.cargarSolicitudesPortal(true); }catch(_e){}
         }catch(e){ deps.alert(e.message||"Error al rechazar"); }
       }, "Rechazar");
   };
@@ -503,6 +553,18 @@ const api = {};
         mensajeCliente: observacion,
         etapa: etapa || 'RECHAZADA_PANEL',
         accionSugerida: 'El titular de la cuenta bancaria de origen difiere del declarado.'
+      };
+    }
+
+    if(etapa === 'AUTO_RECHAZO_SIN_SALDO' || /^(sin fichas para retirar|las fichas de tu usuario no alcanzan|revisamos tu usuario )/.test(obsNorm)){
+      return {
+        esRechazo: true, esAuto: etapa === 'AUTO_RECHAZO_SIN_SALDO', categoria: etapa === 'AUTO_RECHAZO_SIN_SALDO' ? 'AUTO_RECHAZO' : 'OPERADOR', codigo: 'SIN_FICHAS',
+        badge: 'Sin fichas',
+        titulo: (etapa === 'AUTO_RECHAZO_SIN_SALDO' ? 'Auto-rechazo' : 'Rechazo operador')+': las fichas no alcanzaban',
+        icono: '⛔', color: '#f59e0b', bg: 'rgba(245,158,11,0.15)',
+        mensajeCliente: observacion,
+        etapa: etapa || 'RECHAZADA_PANEL',
+        accionSugerida: 'Preguntarle con qué usuario entra al juego: casi siempre las fichas están en otro.'
       };
     }
 

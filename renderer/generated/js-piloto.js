@@ -8,20 +8,8 @@
   // El cartel "NODO · PILOTO OPERATIVO" se sacó. Ocupaba la esquina de abajo a la izquierda de
   // forma permanente para no decirle nada al operador: no es un estado, no cambia, no se puede
   // accionar. Ese lugar ahora lo usa la tira de proceso, que sí dice qué está haciendo la app.
-  function fixLabels(){
-    try{
-      document.querySelectorAll("*").forEach(el=>{
-        if(el.childNodes && el.childNodes.length===1 && el.childNodes[0].nodeType===3){
-          const t=el.textContent;
-          const nt=t
-            .replace(/Consultas landing/g,"Consultas portal")
-            .replace(/Billetera en landing/g,"Billetera en portal")
-            .replace(/EN LANDING/g,"EN PORTAL");
-          if(nt!==t)el.textContent=nt;
-        }
-      });
-    }catch(_e){}
-  }
+  // Acá se recorría la página entera cada 3 segundos para cambiar "landing" por "portal". Esos textos ya no
+  // existen en NODO, y la recorrida trababa la pantalla en las PCs lentas (26/12).
   function safePanelHealth(){
     const checks={
       version:VERSION,
@@ -84,7 +72,6 @@
     }catch(_e){}
   }
   function initPiloto(){
-    fixLabels();
     exposeDiagnostics();
     safePanelHealth();
     stabilizeChatBadges();
@@ -92,9 +79,7 @@
   }
   setTimeout(initPiloto,700);
   setInterval(function(){
-    // fixLabels recorre TODOS los elementos de la página: con la ventana abajo o en el login, no.
     if(window.nodoSeVe && !window.nodoSeVe(document.getElementById("appView"))) return;
-    fixLabels();
     stabilizeChatBadges();
     installMacroButtonIfMissing();
   },3000);

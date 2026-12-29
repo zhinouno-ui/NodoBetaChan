@@ -68,8 +68,10 @@ test('el saldo del agente sale de la última columna de la fila más nueva del i
   assert.match(src, /if \(paginas === 0 && !filtrado\) _saldoDelInforme\(\);/, 'el cotejo lo anota al leer la primera página');
   assert.doesNotMatch(src, /preAgente|'ultima-carga'|fuente: 'modal'/, 'ni la ventana de la carga ni su cálculo');
   // Sin ventana de operación abierta va al informe y vuelve a donde estaba.
-  assert.match(f, /else if \(!findActiveModal\(\)\) \{/);
-  assert.match(f, /if \(await _irARuta\(TOKENS_REPORT_PATH\)\)/);
+  assert.match(f, /else if \(!findActiveModal\(\) && !cedio\(\)\) \{/);
+  assert.match(f, /if \(await _irARuta\(TOKENS_REPORT_PATH, cedio\)\)/);
+  // Cortada porque entró una operación (26/12): no contesta un saldo viejo, que contra Chunior daría una diferencia falsa.
+  assert.ok(f.indexOf('if (cedio()) return CEDIDA;') < f.indexOf('if (_saldoUltimo) return'));
   assert.match(f, /if \(_rutaActual\(\) !== antes\) \{ try \{ if \(!\(await _irARuta\(antes\)\)\) await _irARuta\('\/agents\/control'\); \} catch \(_e\) \{\} \}/);
   assert.match(src, /LECTURAS_QUE_NAVEGAN = new Set\(\['leerWhatsappOficina', 'leerMovimientosCredito', 'obtenerSaldoAgente'\]\)/);
 });

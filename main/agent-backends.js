@@ -14,7 +14,7 @@ function createAgentBackends({ app, rootDir, env = process.env }) {
       preload:    'agent-preload.js',
       spa:        false,
       label:      'Casinodrex',
-      appSel:     '#searchButton, input.validationField, input[name="amount"], input[type="password"], input[name="alias"], [data-agenttree-user-type], span.hideUserBalance, .crmpam_no_data_found'
+      appSel:     '#searchButton, input.validationField, input[name="amount"], input[type="password"], input[name="alias"], [data-agenttree-user-type], span.hideUserBalance, [class*="PrivateHeader_userMenuButton"], .crmpam_no_data_found'
     },
     bet300: {
       url:        'https://agentesbet.io/',

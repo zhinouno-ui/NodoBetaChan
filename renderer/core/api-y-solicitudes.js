@@ -94,13 +94,15 @@ async function apiPostNoCors(data){
   return { ok:true };
 }
 
-function comprimirImagenChat(file, cb){
+function comprimirImagenChat(file, cb, falla = () => {}){
   const img = new Image();
   const reader = new FileReader();
+  img.onerror = reader.onerror = () => falla(new Error("IMAGEN_ILEGIBLE"));
 
   reader.onload = () => {
     img.onload = () => {
-      const max = 560;
+      // Un comprobante es una captura de celular, alta y con letra chica: a 560 no se leía.
+      const max = 1280;
       let w = img.width;
       let h = img.height;
 
@@ -119,7 +121,7 @@ function comprimirImagenChat(file, cb){
       const ctx = canvas.getContext("2d");
       ctx.drawImage(img, 0, 0, w, h);
 
-      cb(canvas.toDataURL("image/jpeg", .52));
+      cb(canvas.toDataURL("image/jpeg", .72));
     };
 
     img.src = reader.result;

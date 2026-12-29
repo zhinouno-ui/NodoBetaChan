@@ -15,8 +15,8 @@
   function nowIso(){return new Date().toISOString()}
   function readKey(){return "nodo_chat_read_marks_v1"}
   function notifyKey(){return "nodo_chat_notified_keys_v1"}
-  function getJson(key,def){try{return JSON.parse(localStorage.getItem(key)||JSON.stringify(def))}catch(_e){return def}}
-  function setJson(key,val){try{localStorage.setItem(key,JSON.stringify(val))}catch(_e){}}
+  function leer(key){return NodoChatMetrics.leerGuardado(key,localStorage)}
+  function guardar(key,val){try{NodoChatMetrics.guardar(key,val,localStorage)}catch(_e){}}
   function chatKey(t){ return NodoChatMetrics.chatKey(t); }
   function userMsgs(t){
     return (t?.thread||[]).filter(m=>U(m.origen)==="USUARIO").sort((a,b)=>toDate(a.fecha)-toDate(b.fecha));
@@ -25,7 +25,30 @@
     const msgs=userMsgs(t);
     return msgs.length ? (msgs[msgs.length-1].fecha||"") : "";
   }
-  function unreadForTicket(t){ return NodoChatMetrics.unreadForTicket(t, getJson(readKey(),{})); }
+  // Un mismo mensaje llega por dos o tres lados (la tabla del chat, la copia en la solicitud, la copia local) con
+  // horas que difieren en fracciones de segundo y escritas distinto. Se lo reconoce por lado, texto y hora con 10 s
+  // de margen, no por el texto exacto de la fecha: si no, cada copia volvía a avisar.
+  function segundos(v){
+    let s=String(v||"").trim();
+    if(/^\d{4}-\d{2}-\d{2} /.test(s)) s=s.replace(" ","T");
+    s=s.replace(/([+-]\d{2})$/,"$1:00");
+    const t=Date.parse(s);
+    return Number.isFinite(t)?Math.floor(t/1000):null;
+  }
+  function clavesAviso(t,m){
+    // Sólo se avisa por mensajes del jugador (userMsgs), así que el lado no hace falta en la clave.
+    const base=chatKey(t)+"|"+S(m.mensaje).trim()+"|"+S(m.imagen_url||"");
+    const s=segundos(m.fecha);
+    if(s===null) return {nueva:base+"|"+S(m.fecha), vecinas:[base+"|"+S(m.fecha)]};
+    const b=Math.floor(s/10);
+    return {nueva:base+"|"+b, vecinas:[b-1,b,b+1].map(x=>base+"|"+x)};
+  }
+  // La clave de antes de esta versión, para no volver a avisar lo que ya se avisó.
+  function claveAvisoVieja(t,m){
+    const id=t?.masterId||t?.solicitudId||t?.usuario||"chat";
+    const vieja=U(t?.usuario||"usuario")+"_"+String(id).replace(/[^A-Z0-9]/gi,"_");
+    return [vieja,m.solicitud_id||"",m.fecha||"",m.mensaje||""].join("|");
+  }
   function allTickets(){
     try{
       if(typeof window.ticketsAgrupados==="function") return window.ticketsAgrupados()||[];
@@ -33,16 +56,18 @@
     return [];
   }
   function unreadSnapshot(){
-    const tickets=allTickets(), marks=getJson(readKey(),{});
+    const tickets=allTickets(), marks=leer(readKey());
     for(const t of tickets){
       if(t._beta){
-        const cutoff=toDate(marks[chatKey(t)]||0).getTime();
+        const cutoff=NodoChatMetrics.readMark(t,marks);
         const lastMsgTime=toDate(lastUserMsgTime(t)||0).getTime();
         if(cutoff && lastMsgTime && cutoff >= lastMsgTime){
           t._unreadServidor = 0;
         } else {
-          const count=window.NodoBetaChat?.count(t._chatId);
-          if(Number.isSafeInteger(count))t._unreadServidor=count;
+          // Con varias conversaciones del mismo jugador en una fila, se suman las de todas.
+          const ids=(Array.isArray(t._chatIds)&&t._chatIds.length?t._chatIds:[t._chatId]);
+          const counts=ids.map(id=>window.NodoBetaChat?.count(id)).filter(Number.isSafeInteger);
+          if(counts.length)t._unreadServidor=counts.reduce((a,b)=>a+b,0);
         }
       }
     }
@@ -59,12 +84,19 @@
     return snapshot;
   }
   window.nodoChatUnreadSnapshot = unreadSnapshot;
+  // Deja la marca en el último mensaje del jugador y saca las de la clave vieja. Dice si cambió algo: el chat
+  // abierto pasa por acá en cada redibujo, y no hay que reescribir todas las marcas de la PC cada 4 segundos.
+  function anotarLeido(marks,t){
+    const k=chatKey(t), hasta=lastUserMsgTime(t) || marks[k] || nowIso();
+    const viejas=NodoChatMetrics.olvidarViejas(t,marks);
+    if(marks[k]===hasta) return viejas;
+    marks[k]=hasta;
+    return true;
+  }
   function markRead(t){
     if(!t) return;
-    const last=lastUserMsgTime(t) || nowIso();
-    const marks=getJson(readKey(),{});
-    marks[chatKey(t)] = last;
-    setJson(readKey(),marks);
+    const marks=leer(readKey());
+    if(anotarLeido(marks,t)) guardar(readKey(),marks);
     if(t._beta){
       t._unreadServidor = 0;
       void window.NodoBetaChat?.flushVisible();
@@ -79,12 +111,13 @@
   window.nodoChatMarkAllRead=function(){
     try{
       const tickets=allTickets().filter(t=>t.accepted);
-      const marks=getJson(readKey(),{});
+      const marks=leer(readKey());
+      let cambio=false;
       tickets.forEach(t=>{
-        marks[chatKey(t)] = lastUserMsgTime(t) || nowIso();
+        if(anotarLeido(marks,t)) cambio=true;
         if(t._beta) t._unreadServidor = 0;
       });
-      setJson(readKey(),marks);
+      if(cambio) guardar(readKey(),marks);
       if(window.NodoBetaChat?.flushVisible) void window.NodoBetaChat.flushVisible();
       updateChatUnreadBadges();
       if(typeof renderChatListStep2Final==="function") renderChatListStep2Final();
@@ -95,8 +128,8 @@
   };
 
   // Hasta dónde está leído: la marca de esta PC o la última vez que contestó el operador,
-  // lo que sea más nuevo. Es el mismo corte que usa unreadForTicket.
-  function corteLeido(t){ return NodoChatMetrics.readCutoff(t, getJson(readKey(),{})); }
+  // lo que sea más nuevo. Es el mismo corte que usa NodoChatMetrics.unreadForTicket.
+  function corteLeido(t){ return NodoChatMetrics.readCutoff(t, leer(readKey())); }
 
   // La lista de avisados no se limpiaba nunca: una clave por mensaje, para siempre, en el
   // localStorage de la PC. Se queda con las últimas 4000 y tira el resto.
@@ -110,17 +143,18 @@
     }catch(_e){ return obj; }
   }
 
-  function notifyNewMessages(){
-    const tickets=allTickets().filter(t=>t.accepted);
-    const notified=getJson(notifyKey(),{});
+  function notifyNewMessages(todos){
+    const tickets=(todos||allTickets()).filter(t=>t.accepted);
+    const notified=leer(notifyKey());
     let changed=false;
 
     tickets.forEach(t=>{
       const corte=corteLeido(t);
       const isCurrent = document.body.classList.contains("nodo-chat-open") && U(window.__nodoChatCurrentUser||"")===U(t.usuario);
       userMsgs(t).forEach(m=>{
-        const k=[chatKey(t),m.solicitud_id||"",m.fecha||"",m.mensaje||""].join("|");
-        if(notified[k]) return;
+        const c=clavesAviso(t,m);
+        if(c.vecinas.some(k=>notified[k]) || notified[claveAvisoVieja(t,m)]) return;
+        const k=c.nueva;
 
         // SIEMPRE se anota que este mensaje ya pasó por acá, avise o no.
         //
@@ -139,7 +173,7 @@
         }
       });
     });
-    if(changed) setJson(notifyKey(),podar(notified));
+    if(changed) guardar(notifyKey(),podar(notified));
   }
 
   function updateChatUnreadBadges(){
@@ -311,11 +345,12 @@
       // Este sí corre con el chat minimizado o la ventana abajo: es el contador y el aviso de
       // mensaje nuevo. Lo único que espera es el puesto: antes no hay chats de ninguna oficina.
       if(window.nodoOficinaLista && !window.nodoOficinaLista()) return;
-      notifyNewMessages();
+      const tickets = allTickets(), marks = leer(readKey());
+      notifyNewMessages(tickets);
       const puestos = (document.querySelectorAll('.wq2-unread-final')||[]).length;
       // Entran también los que esperan: ahora su fila muestra el número que trae el servidor.
-      const firma = allTickets().filter(t=>!t.cerrado)
-        .map(function(t){ return chatKey(t)+':'+unreadForTicket(t); }).join('|') + '#' + puestos;
+      const firma = tickets.filter(t=>!t.cerrado)
+        .map(function(t){ return chatKey(t)+':'+NodoChatMetrics.unreadForTicket(t,marks); }).join('|') + '#' + puestos;
       if(firma === _firmaNoLeidos) return;
       _firmaNoLeidos = firma;
       updateChatUnreadBadges();

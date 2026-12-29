@@ -269,8 +269,13 @@
   }
   async function _leerAgentes(desdeMs, maxPaginas){
     var args = { desdeMs: desdeMs, maxPaginas: maxPaginas || TOPE_PAGINAS };
-    var llamar = _conSalud(args, function(){ return window.ctrlElectron.drexAutomation("leerMovimientosCredito", args); });
-    if(typeof window._drexEncolar === "function") return window._drexEncolar("leerMovimientosCredito", llamar, { silencioso: true });
+    var llamar = _conSalud(args, async function(){
+      var r = await window.ctrlElectron.drexAutomation("leerMovimientosCredito", args);
+      // La misma pantalla trae el saldo del agente: se aprovecha sin abrir otra.
+      if(r && r.ok && r.balance && r.balance.raw && typeof window._reportarFichasAgente === "function"){ try{ void window._reportarFichasAgente(r, "cotejo"); }catch(_e){} }
+      return r;
+    });
+    if(typeof window._drexEncolar === "function") return window._drexEncolar("leerMovimientosCredito", llamar, { silencioso: true, cede: true });
     return llamar();
   }
   // Todas las filas de NODO del período, de la más nueva a la más vieja. Antes: de la más vieja, con tope de 400:
@@ -303,7 +308,8 @@
     var args = { alias: h.usuario, filtrarAlias: true, desdeMs: _ms(h) - DUDA_MS, maxPaginas: 3 };
     var llamar = _conSalud(args, function(){ return window.ctrlElectron.drexAutomation("leerMovimientosCredito", args); });
     var r = (typeof window._drexEncolar === "function")
-      ? await window._drexEncolar("leerMovimientosCredito", llamar, { silencioso: true }) : await llamar();
+      ? await window._drexEncolar("leerMovimientosCredito", llamar, { silencioso: true, cede: true }) : await llamar();
+    if(r && r.motivo === "CEDIDA") return "CEDIDA";   // la cortó una operación: no es una duda, se mira en la próxima vuelta
     if(!r || !r.ok || r.filtradoPorAlias !== true) return null;
     var tipo = _tipoFila(h), t = _ms(h);
     // Está: se devuelve el movimiento (el más cercano en hora) para engancharlo con la carga.
@@ -467,6 +473,7 @@
         var k = m.fecha + "|" + _norm(m.alias) + "|" + m.cantidad + "|" + (m.tipo || "");
         if(vistosMov[k]) return false; vistosMov[k] = true; return true;
       });
+      resumen.sinCargas = lectura.motivo === "SIN_CARGAS";
       resumen.leidas = movs.length; resumen.paginas = lectura.paginas || 0;
       var masViejo = movs.reduce(function(a, m){ return Math.min(a, m.ms); }, Infinity);
       var masNuevo = movs.reduce(function(a, m){ return Math.max(a, m.ms); }, -Infinity);
@@ -551,6 +558,7 @@
         if(_ocupado()) break;
         var cand = aConfirmar[k], conf = null;
         try{ conf = await _confirmarSinAgentes(cand, usadosAg); }catch(_e){ conf = null; }
+        if(conf === "CEDIDA") break;
         if(conf && conf.mov){
           try{ if(await _anotarNotas(cand, _etiqueta(conf.mov))) resumen.enganchadas = (resumen.enganchadas || 0) + 1; }catch(_e){}
           _guardarPendientes(_pendientes().filter(function(id){ return id !== cand.id; }));
@@ -751,6 +759,12 @@
       try{ await pintarAvisos(); }catch(_e){}
       if(FONDO.corriendo){ _toast("Ya se está revisando con Agentes y Chunior: el resultado aparece en un momento.", "blue"); return; }
       if(_ocupado()){ _toast("El cotejo con Agentes queda para cuando termine la operación en curso.", "blue"); return; }
+      var faltaTurno = window.nodoFaltaCambioTurno();
+      if(faltaTurno){
+        _despuesDelCambioDeTurno(faltaTurno);
+        _toast("Es el cambio de turno y Chunior cierra la sesión: el cotejo arranca solo a las " + _horaCorta(Date.now() + faltaTurno + 15000) + ".", "blue");
+        return;
+      }
       _toast("Cotejando el historial con Agentes y Chunior…", "blue");
       var todo = await revisionesFondo({ forzar: true, motivo: "recargar" });
       var r = todo && todo.cotejo;
@@ -759,7 +773,8 @@
         return;
       }
       var z = r.resumen;
-      if(!z.enlazadas && !z.subidas && !z.fuera && !z.sinAgentes && !z.dudas) _toast("✔ Historial al día con Agentes (" + z.leidas + " movimientos revisados).", "green");
+      if(z.sinCargas) _toast("No hay cargas registradas en Agentes.", "blue");
+      else if(!z.enlazadas && !z.subidas && !z.fuera && !z.sinAgentes && !z.dudas) _toast("✔ Historial al día con Agentes (" + z.leidas + " movimientos revisados).", "green");
       else{
         var partes = [];
         if(z.enlazadas) partes.push(z.enlazadas + " enlazada(s)");
@@ -779,6 +794,28 @@
   // preload NODO se siente trabado, y no tiene que pasar en medio de lo que está haciendo.
   var FONDO = { corriendo: false, ultCotejo: 0, ultChunior: 0 };
   var CHUNIOR_CADA_MS = 30 * 60000;
+  // Cambio de turno (Juan, 16/12): a las 06, 14 y 22 en punto Chunior cierra la sesión. Si en ese momento la
+  // pasada abre un historial de Chunior, entra con los datos, recarga para ir a la lista y Chunior la vuelve a
+  // cerrar, una y otra vez hasta las 06:01. Desde un minuto antes hasta dos después NODO no abre Chunior por su
+  // cuenta: devuelve cuánto falta para salir de esa ventana (0 = se puede).
+  window.nodoFaltaCambioTurno = function(ahora){
+    var d = ahora ? new Date(ahora) : new Date();
+    var min = d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
+    var cortes = [6 * 60, 14 * 60, 22 * 60];
+    for(var i = 0; i < cortes.length; i++){
+      if(min >= cortes[i] - 1 && min < cortes[i] + 2) return Math.ceil((cortes[i] + 2 - min) * 60000);
+    }
+    return 0;
+  };
+  var _trasTurnoTimer = null;
+  function _despuesDelCambioDeTurno(falta){
+    if(_trasTurnoTimer) return;
+    _trasTurnoTimer = setTimeout(function(){
+      _trasTurnoTimer = null;
+      revisionesFondo({ forzar: true, motivo: "recargar" }).catch(function(){});
+    }, falta + 15000);
+  }
+  function _horaCorta(ms){ var d = new Date(ms); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
   try{
     if(typeof document !== "undefined" && document.addEventListener){
       var _marcar = function(){ window._nodoUltimaInteraccion = Date.now(); };
@@ -792,6 +829,11 @@
     // En "sólo mirar" las revisiones de fondo no corren: escriben en NODO y anotan en Chunior.
     if(typeof window.nodoSoloMirar === "function" && window.nodoSoloMirar()) return { ok: false, motivo: "sólo mirar" };
     if(FONDO.corriendo) return { ok: false, motivo: "ya se está revisando" };
+    var faltaTurno = window.nodoFaltaCambioTurno();
+    if(faltaTurno){
+      if(opts.forzar) _despuesDelCambioDeTurno(faltaTurno);
+      return { ok: false, motivo: "cambio de turno", falta: faltaTurno };
+    }
     if(_ocupado()) return { ok: false, motivo: "hay una operación en curso" };
     if(!opts.forzar && _operadorTrabajando()) return { ok: false, motivo: "el operador está trabajando" };
     var ahora = Date.now();

@@ -9,7 +9,23 @@
 // Si no tiene conversación abierta se le abre una, también para los avisos automáticos. Antes se
 // frenaba para no llenar la bandeja y el aviso se perdía. Juan, 2/11: "no veo necesario trabar
 // una característica"; la bandeja ya tiene chats sin contestar que nadie cierra.
+// El mismo aviso al mismo jugador sale una vez cada 10 minutos. Cerrar como "ya cargada" once pedidos repetidos del
+// mismo jugador le mandaba once veces "Tu carga ya está acreditada" en media hora (P2, 11/12): un chat no repite.
+const _AVISO_REPETIDO_MS = 10 * 60 * 1000;
+const _avisosRecientes = new Map();
+function _claveAviso(usuario, texto){ return String(usuario || '').trim().toLowerCase() + '|' + String(texto || '').trim(); }
+// Si no salió, se olvida: el reintento del operador tiene que poder mandarlo.
 async function avisarJugadorEnChat(usuario, texto, opts){
+  const ahora = Date.now(), clave = _claveAviso(usuario, texto);
+  for(const [k, t] of _avisosRecientes) if(ahora - t > _AVISO_REPETIDO_MS) _avisosRecientes.delete(k);
+  if(_avisosRecientes.has(clave)) return { ok:true, repetido:true };
+  _avisosRecientes.set(clave, ahora);
+  let r = null;
+  try{ r = await _avisarJugadorEnChat(usuario, texto, opts); }
+  finally{ if(!(r && r.ok)) _avisosRecientes.delete(clave); }
+  return r;
+}
+async function _avisarJugadorEnChat(usuario, texto, opts){
   const crear = true;
   try{
     if(crear && typeof window.nodoIniciarChat === 'function'){
@@ -35,6 +51,8 @@ async function _avisarClaveAlJugador(usuario, texto){
   return avisarJugadorEnChat(usuario, texto, { crearSiNoHay:true });
 }
 window._avisarClaveAlJugador = _avisarClaveAlJugador;
+// Sin asteriscos: en el Portal se veían y el jugador no sabía si eran parte de la clave (18/11).
+function _textoClaveNueva(claveFinal){ return `✅ Listo, cambiamos tu clave.\n🔑 Nueva clave: ${claveFinal}\nEntrá al casino con tu usuario y esta clave.`; }
 
 // Diecinueve lugares del panel le avisan algo al jugador llamando acá, y TODOS escribían
 // directamente en chat_sesiones / chat_mensajes — la generación de chat que el portal ya no lee.
@@ -217,9 +235,7 @@ async function ejecutarAutoClave(id){
 
   // La que quedó de verdad en el sistema de juego (la devuelve el agente), no sólo la que se pidió.
   const claveFinal = (r && r.password) || claveNueva;
-  await _avisarClaveAlJugador(usuario,
-    // Sin asteriscos: en el Portal se veían y el jugador no sabía si eran parte de la clave (18/11).
-    `✅ Listo, cambiamos tu clave.\n🔑 Nueva clave: ${claveFinal}\nEntrá al casino con tu usuario y esta clave.`);
+  await _avisarClaveAlJugador(usuario, _textoClaveNueva(claveFinal));
 
   toast(`Clave cambiada · ${usuario} → ${claveFinal}`, "green");
   await window.ctrlElectron.navigateAgent();
@@ -407,8 +423,21 @@ async function resetClaveRapido(usuario, claveNueva="1a2b3c4d"){
   }catch(_e){}
 
   toast(`Clave reseteada a "${claveNueva}"`, "green");
-  await window.ctrlElectron.navigateAgent();
+  try{ await window.ctrlElectron.navigateAgent(); }catch(_e){}
+  return claveNueva;
 }
+// La cambia en Agentes y se la manda por el chat, con el mismo mensaje que cuando la pide él. Antes, si la cambiaba el
+// operador, el jugador no se enteraba (Juan, 29/12: "le enviamos la clave y no hay algo para cambiarla").
+async function _cambiarClaveYAvisar(usuario, clave){
+  const quedo = await resetClaveRapido(usuario, clave);
+  if(!quedo) return false;
+  let r = null;
+  try{ r = await _avisarClaveAlJugador(usuario, _textoClaveNueva(quedo)); }catch(_e){}
+  if(r && r.ok) toast("Clave cambiada. Ya se la mandamos a "+usuario+" por el chat.","green");
+  else toast("Clave cambiada. No se la pudimos mandar por el chat: copiá los datos y pasáselos.","orange");
+  return true;
+}
+window._cambiarClaveYAvisar = _cambiarClaveYAvisar;
 
 // Cambiar la clave desde la ficha del jugador, preguntando cuál poner. Va por
 // resetClaveRapido porque ese busca al usuario en el agente antes de cambiarla.
@@ -416,16 +445,16 @@ window.cambiarClaveJugador = function(usuario){
   const u = String(usuario||"").trim();
   if(!u){ toast("Sin usuario.","red"); return; }
   abrirModal('🔑 Cambiar la clave de '+escapeHtml(u),
-    '<div style="color:#c0cad8;font-size:12px;margin-bottom:10px">Se la cambiamos en el agente y queda anotada, '
-    + 'así después se la podés pasar desde «Datos de ingreso».</div>'
+    '<div style="color:#c0cad8;font-size:13px;line-height:1.5;margin-bottom:10px">Se cambia en Agentes y se la mandamos a <b>'+escapeHtml(u)+'</b> por el chat de su portal. '
+    + 'Al terminar te quedan los datos para copiar, por si se los pasás por otro lado.</div>'
     + '<label>Clave nueva</label>'
     + '<input id="claveNuevaJug" type="text" autocomplete="off" value="1a2b3c4d">',
     async function(){
       const c = String((document.getElementById("claveNuevaJug")||{}).value||"").trim();
       if(c.length < 8){ toast("La clave tiene que tener al menos 8 letras o números (el sistema de juego no acepta menos).","red"); return; }
       cerrarModal();
-      await resetClaveRapido(u, c);
-      try{ pjDatosIngreso(u); }catch(_e){}   // volver a la ficha, ya con la clave
+      if(!await _cambiarClaveYAvisar(u, c)) return;
+      try{ pjDatosIngreso(u); }catch(_e){}   // los datos para copiar, ya con la clave nueva
     }, 'Cambiar clave');
 };
 

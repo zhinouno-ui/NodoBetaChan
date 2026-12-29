@@ -197,6 +197,19 @@ Ejecutable para la PC del encargado: `instalador\NODO-Celulares-0.1.1.exe` (NSIS
   quedó en rotación.
 - Pendiente: por el portero todos entran como administrador de la galería, Ajustes incluido.
 
+## Acceso desde NODO por perfil de oficina
+
+Las PCs de caja no abren ADB. El acceso nuevo usa el enlace tokenizado del perfil que copia NODO Celulares
+en la PC encargada. El servidor de la encargada valida ese token y limita la lista y las operaciones a los
+teléfonos asignados al perfil.
+
+NODO puede leer `tailscale status --json` de la propia PC para reconocer los peers online con etiquetas
+`tag:nova-pc` o `tag:nova-hub`; no busca equipos ni sondea la red. Las filas antiguas de
+`celulares_oficinas` también pueden seguir usando el servidor existente `ws-scrcpy` en el puerto 8000,
+pero sólo si la dirección coincide con uno de esos peers. Ese servidor crudo no filtra celulares por
+perfil: si un mismo equipo publica teléfonos de varias oficinas, se debe usar el enlace tokenizado de
+NODO Celulares para conservar la separación.
+
 ## Sin verificar todavía
 
 - **Prueba con un celular real**: que la imagen aparezca en la galería, el Compartir con varias imágenes
@@ -205,3 +218,184 @@ Ejecutable para la PC del encargado: `instalador\NODO-Celulares-0.1.1.exe` (NSIS
   caso de Juan).
 - Cómo está conectado cada celular en la PC del encargado (cable o Wi-Fi). De eso depende cómo
   reconectar.
+
+## Perfiles por oficina y enlace directo (16/12)
+
+La PC del encargado sigue siendo la que tiene ADB y levanta el servidor de celulares. Las PCs donde corre
+NODO reciben un enlace por oficina; no necesitan tener teléfonos conectados ni instalar ADB.
+
+- En el panel local del encargado se crean oficinas, se asigna cada celular a una oficina o se deja
+  **Sin asignar**, y se copia el enlace de esa oficina. Cada enlace tiene su propio token estable; al
+  renovarlo, el anterior deja de servir. Se muestran direcciones de las interfaces activas, incluida la de
+  Tailscale si Windows ya la tiene levantada; el panel la destaca y deja copiarla con un botón directo.
+  No se buscan otros equipos de la red.
+- Si la configuración anterior no tenía perfiles, al iniciar se crea **General** y se le asignan los
+  celulares que ya conocía el programa. Las claves y asignaciones quedan en
+  `%LOCALAPPDATA%\NodoCelulares\datos\config.json`. El enlace global anterior `?k=` sigue en el panel
+  para integraciones antiguas; NODO no lo acepta como enlace nuevo de oficina.
+- El servidor revisa la asignación al entregar la lista, abrir una pantalla, ejecutar WhatsApp y entrar a
+  Estados. Cada oficina ve y opera solo las líneas de Estados cuyos celulares están asignados a su perfil.
+  La asignación de celulares a esas líneas se hace desde la PC del encargado: así una oficina no puede
+  reasignar el ID persistente de línea ni modificar turnos de otra. La biblioteca de flyers sigue siendo
+  compartida y se administra desde esa PC.
+- Wi-Fi Android 11+: en el panel se escribe la dirección y puerto de **Emparejar dispositivo con código**
+  junto con el código de seis números. Luego el programa busca el celular; si no se conectó aún, se copia
+  el puerto de **Depuración inalámbrica** al campo indicado y se toca **Conectar depuración inalámbrica**.
+  El campo IP:puerto anterior sigue disponible para TCP/IP ya configurado y celulares ya emparejados.
+- En NODO se pega el enlace tokenizado del perfil que copió el encargado desde la ventana **📱 Celulares** la primera vez o
+  cuando el enlace deja de responder. NODO lo guarda localmente para el código de esa oficina y vuelve a
+  pedirlo si se cae; no requiere que haya celulares en la PC del cajero. La configuración anterior del
+  Encargado conserva sus perfiles/asignaciones en `%LOCALAPPDATA%\NodoCelulares\datos\config.json`; al
+  generar enlaces usa la interfaz Tailscale activa si está disponible. NODO también puede reutilizar una
+  URL antigua `ws-scrcpy` en `:8000` que ya estuviera guardada para esa oficina, localmente o en la fila SQL,
+  sólo si coincide con un peer online de las etiquetas permitidas. Si ese peer comparte celulares entre
+  oficinas, hace falta el enlace tokenizado del perfil para filtrarlos.
+- No se cambió la tabla ni las RPC de Supabase para crear perfiles. Esta pasada no se probó con teléfonos
+  reales ni haciendo conexiones a la red; falta que Juan compruebe el emparejamiento y que otra PC abra
+  cada enlace por Tailscale.
+
+### Probado el 16/12 en esta PC (sólo 127.0.0.1, sin celulares)
+
+- NODO contra la app del encargado: un enlace global, uno de ws-scrcpy pelado o uno con la clave
+  vieja no se aceptan; el de perfil sí. Cada oficina abre en su propia sesión y el enlace queda guardado
+  por oficina. Al renovar el enlace en la PC del encargado, a los ~30 s NODO avisó la caída una sola vez y
+  pidió otro.
+- La oficina ve el nombre de su perfil (no el de la PC) y en Estados sólo Hoy, Semana y Galería. Celulares
+  y Ajustes de la galería quedan para la PC del encargado; pedirlos a mano da 403.
+- `tests/celulares.test.cjs` cubre la validación de los enlaces de perfil descrita en esa prueba. Los módulos
+  viejos que abrían ws-scrcpy directamente se quitaron. Ahora NODO consulta su propio `tailscale status --json`
+  sólo para reconocer peers online con etiquetas permitidas y validar compatibilidad con una URL antigua ya
+  configurada por oficina; no sondea peers ni asigna automáticamente sus celulares a una oficina. Para
+  separar teléfonos se sigue usando el enlace tokenizado que genera la app del encargado.
+
+### Falta para usarlo entre dos PCs
+
+- **Firewall de Windows**: el instalador es por usuario y no crea regla; el portero escucha en todas las
+  redes (8790). La primera vez Windows puede pedir permiso para Node.js, y sin ese permiso la otra PC no
+  llega. Alternativa sin firewall: `tailscale serve` hacia 127.0.0.1:8790 (necesita HTTPS activado en la
+  tailnet).
+- **bin/cloudflared.exe no está**: sin él no hay enlace "Desde cualquier lugar"; entre redes distintas
+  hoy sólo sirve Tailscale.
+- **Si en la PC del encargado ya corre otro ws-scrcpy** (el de la encargada, puerto 8000): los dos usan el
+  mismo ADB y el mismo servidor en el celular. No se probó si conviven.
+- Con celulares reales: emparejar por Wi-Fi, que cada oficina vea sólo sus 10, pegar y copiar.
+
+## Cambiar, desconectar o apagar los celulares de una oficina (21/12)
+
+NODO abre dos clases de enlace:
+
+| | El de siempre | NODO Celulares |
+|---|---|---|
+| Qué es | el "Teléfonos" que la encargada ya tiene andando (ws-scrcpy) | el programa de `celulares/`, en la PC del encargado |
+| Enlace | `http://100.x.x.x:8000/` | el de la oficina, `http://100.x.x.x:8790/?p=…&k=…` |
+| Celulares | todos los de esa PC; en NODO se elige cuáles se ven | sólo los que el encargado asignó a la oficina |
+| Clave | no tiene | una por oficina |
+| Botones del retiro, la carga y la línea caída | abren la pantalla del celular; la app la abre el operador | abren la pantalla con la app ya abierta |
+| Estados de WhatsApp | sí, los pone NODO: los flyers quedan en la PC del operador | sí: los flyers quedan en la PC del encargado y los ven todas sus oficinas |
+
+No sirve el enlace general de NODO Celulares (`?k=` sin oficina), porque ve todos los celulares. El de la oficina se
+copia en NODO Celulares → *Perfiles y enlaces por oficina* → **Copiar recomendado** (0.1.6 o más nuevo).
+
+Qué manda, en este orden, cada vez que se toca **📱 Celulares**:
+
+1. **El servidor** (`celulares_oficinas`, la leen `panel_get_celulares` y `admin_set_celulares`):
+   - fila con `habilitado = false` → la oficina está **apagada**: NODO no abre y dice "Los celulares de esta oficina están apagados desde el admin".
+   - fila con `habilitado = true` y `enlace` → es el enlace de esa oficina en todas sus PCs, y es **el único**: si no contesta, NODO avisa y no busca otro (así no termina en los celulares de otra oficina). El operador no lo puede cambiar desde 🔁. El `enlace` puede llevar el nombre de la máquina de Tailscale en vez de la IP (`http://desktop-abc123e/?p=…&k=…`): NODO lo traduce con el Tailscale de esa PC y usa el puerto 8790.
+   - sin fila → sigue con lo de la PC.
+2. **El enlace guardado en esa PC** (`%APPDATA%\nodo-operativo\celulares-oficinas.json`), pegado al tocar 📱 o con 🔁.
+3. **Sin enlace, busca por Tailscale** una PC con el "Teléfonos" (`:8000`):
+   - si dos o más de sus celulares llevan el nombre de billeteras de la oficina ("DEMONTE1" ↔ "DEMONTE MP"), la usa y la guarda. Los nombres de líneas no cuentan: PRINCIPAL 1 hay en todas las oficinas;
+   - si no alcanza para estar seguro, pregunta una vez "¿Estos son los celulares de P4?" con los nombres;
+   - si hay varias PCs y ninguna se reconoce, pide el enlace. Al operador nunca se le muestra una lista de PCs.
+
+En NODO:
+- **Clic derecho en 📱 Celulares** (un solo botón en la barra): muestra a qué PC se conecta. Pegar otro enlace lo cambia; dejarlo vacío y Guardar lo **desconecta** y cierra la lista y los celulares abiertos; después no se vuelve a conectar solo hasta que peguen otro. Si la encargada asignó el enlace en el servidor, no deja cambiarlo y dice que se lo pidan a ella. Si se pega sin `http://`, se completa.
+
+
+### El enlace de siempre, `:8000` (26/12)
+
+Del 21 al 26/12 NODO lo rechazó ("Ese enlace es del sistema viejo") y en P4 no se podía usar nada. Fue un error
+nuestro: Juan se había quejado de lo que andaba mal ahí adentro (Ctrl hacía zoom, no se podía copiar), y en vez de
+arreglarlo se prohibió el enlace. Ahora se abre y lo que andaba mal se arregla del lado de NODO; en la PC de la
+encargada no se instala ni se cambia nada.
+
+- `main/celulares-telefonos.js`: reconoce ese servidor y lee su lista (cliente WebSocket propio, sin librerías).
+- `main/celulares-telefonos-preload.js`: lo que NODO pone encima de la página de ella.
+  - **Lista**: los celulares por nombre, buscar, *Reconectar* (usa `/gw-reconnect-caidos`, de la encargada) y *Elegir
+    cuáles se ven* (queda en `celulares-elegidos.json`; el servidor no sabe de oficinas, así que es un filtro de
+    NODO, no un permiso). Si la lista no llega en 10 segundos se saca lo de NODO y queda la página original.
+  - **Cada celular en su ventana**: Ctrl no hace zoom, el teclado de la PC escribe en el celular, Ctrl+V pega, lo que
+    se copia en el celular queda copiado en la PC. Si la ventana no está en uso no pisa el portapapeles: lo ofrece con
+    un botón. En los Samsung `R92X` pega letra por letra, como hacía la página de la encargada.
+- **Se vuelve a conectar solo**, sin pedir otro enlace: si se apaga la PC, si el celular se desconecta o si vuelve por
+  Wi-Fi con otro nombre interno.
+- El enlace se puede pegar de cualquier forma: con o sin `http://`, sin el puerto, o el de la pantalla de un celular.
+- Lo que no puede: abrir apps. Ese servidor sólo pasa la pantalla y los toques.
+
+Probado el 26 y el 29/12 en esta PC contra la página **original** de ws-scrcpy (sin nuestros parches) y un servidor que
+contesta como el de la encargada. Falta probarlo en P4 con los celulares de verdad.
+
+### Los Estados en esa misma ventana (29/12)
+
+Juan lo pidió el 4/12 (el gestor de Estados tiene que estar en Celulares de NODO y lo maneja el operador: elegir, copiar,
+cambiar, agregar, aprobar lo que manda un celular), el 21/12 y el 29/12. Con el enlace de siempre la ventana muestra ahora
+los celulares **con sus flyers del turno**, y un solo botón principal por celular: **Publicar**.
+
+**Cómo se usa**
+
+1. *Subir flyers*. NODO los reparte entre los celulares y los turnos de la semana.
+2. *Publicar* en un celular. Se abre su pantalla al lado y, en el celular, una página de NODO con los flyers y el menú
+   Compartir ya abierto. Ahí: **WhatsApp → Mi estado → enviar**.
+3. *Ya está publicado* (o "Sí, ya está publicado" en el celular). La pantalla se cierra y queda lugar para el siguiente.
+
+- "Mandado" y "publicado" son dos cosas: desde NODO no se puede ver si WhatsApp lo subió, lo confirma una persona.
+- En el ⋯ de cada celular: cambiar los flyers, poner los mismos en todos, marcar o volver atrás, ver la semana, traer
+  fotos de ese celular (quedan "Para aprobar" en Galería) y que ese celular no suba estados.
+- Suben estados los que se llaman PRINCIPAL o SOPORTE. Los de billeteras quedan en "Otros celulares"; se cambia con ⋯.
+- Muestra el turno en curso. De madrugada es el de anoche, no la noche que viene.
+- El celular acepta JPG, PNG, WEBP, GIF, MP4 y WEBM, hasta 48 MB por turno. Otro archivo no entra a la galería y NODO dice por qué; si es la suma del turno, lo dice al publicar.
+
+**Cómo está hecho**
+
+- Es el mismo programa de NODO Celulares (`celulares/estados`), con `NC_MODO=nodo`: sin ADB, sin vincular PCs y con cada
+  celular de la lista como una línea. `main/celulares-estados.js` lo corre en la PC del operador, en un proceso aparte y
+  **sólo mientras la ventana está abierta** (unos 60 MB; en reposo no usa procesador). Escucha en 127.0.0.1 y pide una
+  llave nueva cada vez. Entra por `celulares/estados/nodo.js`, que no deja abrir dos veces la misma carpeta (dos NODO en la
+  misma PC se pisarían). Los flyers quedan en `%APPDATA%\nodo-operativo\celulares-estados\<oficina>`; no van a Supabase.
+- `public/telefonos.js` es la pantalla. `public/en-el-celular.js` es la llegada al celular.
+- El servidor de la encargada está compilado sin archivos ni consola (medido el 16/12): no se le puede mandar una foto. Lo
+  que sí deja es llegar a un puerto del celular (`proxy-adb`, el canal de la pantalla). Por ahí NODO le habla al navegador
+  del celular con el mismo protocolo que las herramientas de Chrome: abre **una** pestaña propia
+  (`https://estados.nodo.invalid`, que contesta NODO), y al terminar la cierra. No instala nada ni toca las otras pestañas.
+- Anda con Chrome y con Samsung Internet. Si el navegador no se abre solo (celular bloqueado, otro navegador), la tarjeta
+  pide abrir Chrome y sigue sola. Si no se puede, ofrece *Probar de nuevo*, *Lo publiqué a mano* y *Copiar el detalle*
+  (los pasos con su tiempo: con eso se averigua qué pasó).
+- Ese servidor anota una conexión nueva por cada intento con los celulares que se llaman "… (2)" (no reconoce la que ya
+  tiene, por el espacio). Por eso NODO insiste poco.
+- Si el programa se corta, se levanta solo y conserva todo; a la cuarta vez en 10 minutos queda la lista de celulares y lo
+  dice. Volver a tocar 📱 Celulares lo intenta de nuevo.
+- Límite: los flyers son **de cada PC**. Si una oficina usa NODO en dos PCs, cada una tiene los suyos.
+
+Probado el 29/12: el recorrido entero con el servidor **original** de ws-scrcpy (compilado como el de la encargada) y un
+Chrome de verdad haciendo de celular. **Sin probar**: un celular real, qué navegador tiene cada uno, y cómo toma WhatsApp
+varias fotos juntas en "Mi estado".
+
+## Para qué se abre cada celular desde NODO (21/12)
+
+Los celulares de la oficina sirven para pagar retiros desde la billetera, mirar a nombre de quién está una cuenta,
+ver si entró una carga y atender las líneas de WhatsApp. NODO abre el celular que corresponde con la app abierta:
+
+- **Ventana Aprobar, retiro → "📱 Abrir billetera y copiar el alias"**: copia el alias/CBU del jugador y abre, en el
+  celular de la billetera elegida en *Billetera destino*, Mercado Pago (o Ualá, según el nombre de la billetera). En
+  la pantalla del celular: tocar el campo y Ctrl+V.
+- **Ventana Aprobar, carga → "📱 Ver en la billetera si entró"**: abre la billetera donde entró la plata.
+- **Aviso de líneas de WhatsApp caídas → "📱 Abrir celular"**: abre WhatsApp en el celular de esa línea.
+- En la lista de NODO Celulares, cada celular tiene **Ver pantalla** y, según la marca que le puso el encargado,
+  **WhatsApp** (Principal), **Billetera** (Billetera) o los dos (sin marca).
+
+Qué celular: el que tiene el mismo nombre ("DEMONTE MP" → "DEMONTE1", la línea "PRINCIPAL 4" → "PRINCIPAL 4"). Si
+no coincide, NODO **no adivina** (abrir otra billetera es pagar desde otra cuenta): pregunta una vez, entre los
+celulares de billetera de esa oficina, y lo recuerda (`celulares-elegidos.json`). Clic derecho en el botón vuelve a
+preguntar. Hace falta NODO Celulares 0.1.7 (`POST /api/app`); con la 0.1.6 se abre sólo la pantalla.
+
+Pruebas: `tests/celulares.test.cjs`.

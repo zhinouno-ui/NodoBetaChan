@@ -32,12 +32,21 @@ const api = {};
   // La que está en la cola de carga se queda acá: es donde se ve "2º en la cola" / "Cargando…".
   function repartir(abiertas){
     const dom = deps.window.NodoDomain && deps.window.NodoDomain.parciales;
-    if(!dom || !dom.repartirAbiertas) return { parciales: [], tomadas: [], pendientes: (abiertas || []).slice() };
-    return dom.repartirAbiertas(abiertas, {
-      esParcial: esParcial,
-      enCola: function(s){ return !!(deps.window._colaCargaEstado || {})[String(s.ID || s.SOLICITUD_ID || '')]; }
-    });
+    // "No la veo": mientras se le pregunta al jugador, el pedido no está en la lista. Al volver va primero, aunque
+    // figure tomado: si se quedara en "En proceso" nadie lo vería.
+    const espera = function(s){ try{ return deps.window.nodoEsperaDe ? deps.window.nodoEsperaDe(s) : null; }catch(_e){ return null; } };
+    const enCola = function(s){ return !!(deps.window._colaCargaEstado || {})[String(s.ID || s.SOLICITUD_ID || '')]; };
+    const esperando = [], volvieron = [], resto = [];
+    (abiertas || []).forEach(function(s){ const e = espera(s); (!e || enCola(s) ? resto : e.esperando ? esperando : volvieron).push(s); });
+    const r = (!dom || !dom.repartirAbiertas) ? { parciales: [], tomadas: [], pendientes: resto }
+      : dom.repartirAbiertas(resto, { esParcial: esParcial, enCola: enCola });
+    return { parciales: r.parciales, tomadas: r.tomadas, pendientes: volvieron.length ? volvieron.concat(r.pendientes) : r.pendientes, esperando: esperando };
   }
+  api.nodoSolicitudesEsperando = function(abiertas){
+    try{ return repartir(abiertas).esperando || []; }catch(_e){ return []; }
+  };
+  let relojEspera = null;
+  api.nodoVerEsperando = function(){ deps.window._verEsperando = !deps.window._verEsperando; renderSolicitudesPortalEnInicio(); };
   // Lo que nadie tocó, de cualquier lista de solicitudes abiertas. Es la misma cuenta de la lista
   // de Inicio, y la usan el cartel amarillo y el número del menú: si cada uno contaba a su manera,
   // el menú decía 5 y la lista mostraba 2.
@@ -55,6 +64,15 @@ const api = {};
     const parciales = _rep.parciales, tomadas = _rep.tomadas, pendientes = _rep.pendientes;
     deps.window._parcialesEnProceso = parciales;
     deps.window._tomadasEnProceso = tomadas;
+    const esperando = _rep.esperando || [];
+    // Cuando se cumplen los 5 minutos vuelve sola, aunque no haya llegado nada nuevo.
+    if(relojEspera){ clearTimeout(relojEspera); relojEspera = null; }
+    if(esperando.length){
+      const prox = Math.min.apply(null, esperando.map(function(s){ return deps.window.nodoEsperaDe(s).vence; }));
+      relojEspera = setTimeout(renderSolicitudesPortalEnInicio, Math.max(1000, prox - Date.now() + 500));
+      if(relojEspera && relojEspera.unref) relojEspera.unref();   // en las pruebas no deja el proceso abierto
+    }
+    try{ if(deps.window.nodoNexoPedidos) deps.window.nodoNexoPedidos(pendientes.length); }catch(_e){}
     // El número que ve el operador. Discord muestra ESTE, no uno contado aparte (Juan, 2/11).
     // Va con la lista de la que salió, para no usarlo si la lista cambió y todavía no se redibujó.
     deps.window._nodoPendientesPantalla = { n: pendientes.length, lista: deps.V154P.solicitudes, largo: all.length };
@@ -71,7 +89,7 @@ const api = {};
       if(bccN) bccN.textContent = String(_enProceso);
       if(bcc) bcc.style.display = _enProceso ? "" : "none";
     }catch(_e){}
-    const visibles = pendientes.slice(0,8);
+    const visibles = pendientes.slice(0,8).concat(deps.window._verEsperando ? esperando : []);
     // Un mismo jugador con DOS solicitudes abiertas del mismo tipo. El portal lo permitía (se está
     // corrigiendo del lado del portal), pero acá se veían como dos tarjetas sin relación entre sí
     // — y cargar las dos es plata de verdad. La tarjeta ahora lo dice; no bloquea nada, porque a
@@ -100,6 +118,7 @@ const api = {};
     }catch(e){}
 
     let html = "";
+    const lineaEspera = esperando.length ? `<div class="small" style="margin:0 0 8px;color:#93c5fd">⏳ ${esperando.length} esperando al jugador · <button type="button" onclick="nodoVerEsperando()" style="border:0;background:none;color:#93c5fd;font:inherit;font-weight:800;text-decoration:underline;cursor:pointer;padding:2px">${deps.window._verEsperando ? 'ocultar' : 'ver'}</button></div>` : '';
     if(!visibles.length){
       // "No hay" y "no pude preguntar" NO son lo mismo. Si el último refresco falló, la lista está
       // vacía porque no se pudo traer nada — y afirmarle al operador que no hay solicitudes lo deja
@@ -204,12 +223,17 @@ const api = {};
              + (_esRet ? `<button class="v154p-btn blue" onclick="v154pRegistrarParcial(${id})">💸 Parcial</button>` : "")
              + `<button class="v154p-btn" onclick="v154pDetalleSolicitud(${id},true)">Ver</button>`
              + `<button class="v154p-btn red" onclick="v154pRechazarSolicitud(${id})">Rechazar</button>`);
+        const _esp = deps.window.nodoEsperaDe ? deps.window.nodoEsperaDe(s) : null;
+        const _hhmm = function(t){ try{ return new Date(t).toLocaleTimeString('es-AR',{timeZone:'America/Argentina/Buenos_Aires',hour:'2-digit',minute:'2-digit',hour12:false}); }catch(_e){ return ''; } };
+        const _espTxt = !_esp ? '' : _esp.esperando ? 'Se le preguntó si ya la hizo · hasta las ' + _hhmm(_esp.vence)
+          : _esp.respuesta === 'YA' ? 'Dice que la hizo a las ' + _hhmm(_esp.respondio) : _esp.respuesta === 'NO' ? 'Dijo que todavía no la hizo' : 'No contestó si la hizo';
         const _dup = _abiertasPorJugador[String(s.USUARIO||'').toLowerCase().trim() + '|'
                    + String(s.TIPO||s.TIPO_SOLICITUD||'').toUpperCase()] || 0;
         return `<div class="v154p-card" id="v154pCard${id}"${_borde}>
           <div>
             <div class="v154p-main">${deps.esc(s.USUARIO || "-")}</div>
             ${_dup > 1 ? `<div style="margin:3px 0;font-size:10.5px;font-weight:900;color:#fca5a5;background:rgba(239,68,68,.12);border:1px solid #ef444455;border-radius:6px;padding:2px 6px;display:inline-block">⚠ ${_dup} solicitudes abiertas de este jugador — mirá que no sea la misma transferencia</div>` : ""}
+            ${_espTxt ? `<div style="margin:3px 0;font-size:12px;font-weight:800;color:#ddd6fe;background:rgba(109,79,214,.2);border:1px solid #6d4fd6;border-radius:6px;padding:2px 7px;display:inline-block">${deps.esc(_espTxt)}</div>` : ""}
             ${_bv ? `<div style="margin:3px 0;font-size:10.5px;font-weight:900;color:#fbbf24;background:rgba(245,158,11,.12);border:1px solid #f59e0b55;border-radius:6px;padding:2px 6px;display:inline-block">⚠ Transfirió a ${deps.esc(_bv.vieja)} · ahora ${deps.esc(_bv.actual)}</div>` : ""}
 
             <div class="v154p-small">#${id} · ${deps.fecha(s.FECHA_CREACION)} · ${deps.esc(s.ORIGEN || "PORTAL")}</div>
@@ -234,6 +258,7 @@ const api = {};
       }).join("");
     }
 
+    html = lineaEspera + html;
     // No repintar si el HTML no cambió: evita el parpadeo de intervalos/realtime.
     if(deps.V154P.solicitudesLastHtml !== html){
       box.innerHTML = html;

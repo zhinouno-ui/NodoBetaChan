@@ -10,7 +10,7 @@
 (function(){
   const metrics = NodoChatMetrics.create({
     getTickets: () => { try { return window.ticketsAgrupados?.() || []; } catch(_) { return []; } },
-    readMarks: () => { try { return JSON.parse(localStorage.getItem('nodo_chat_read_marks_v1') || '{}'); } catch(_) { return {}; } }
+    readMarks: () => NodoChatMetrics.leerGuardado('nodo_chat_read_marks_v1', localStorage)
   });
   let lastListSignature = '';
   let lastRenderAt = 0;

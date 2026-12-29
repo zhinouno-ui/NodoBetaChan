@@ -1316,6 +1316,8 @@ async function deshacerOperacion(id, usuario, tipoOriginal, monto, bilId){
       toast("⚠ Se revirtió en Agentes pero no encontré el movimiento "+id+" para marcarlo","red");
       console.error("[deshacer] ningún movimiento con id "+id);
     }
+    // Deshecha la carga, lo que NODO recordaba de su bono ya no vale: se vuelve a preguntar.
+    try{ if(typeof window.nodoBonoOlvidar === 'function') window.nodoBonoOlvidar(usuario); }catch(_e){}
     await registrarEnHistorial({usuario, tipo:tipoReversion, monto:montoNum,
       billetera_id:bil?bil.ID_BILLETERA:null, billetera_nombre:bil?bil.NOMBRE_VISIBLE:null,
       origen:'MANUAL', estado:(ok&&chuOk)?'OK':'ERROR',

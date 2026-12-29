@@ -65,6 +65,7 @@ function entorno(){
     setTimeout:noop, setInterval:noop, Event:function(){}, alert:noop, toast:noop,
     V154P:{ solicitudes:[] }, escapeHtml:s=>String(s??'').replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c])) };
   ctx.window=ctx;
+  require('./helpers/cuadro-chat.cjs')(ctx);
   vm.createContext(ctx);
   const load=file=>vm.runInContext(fs.readFileSync(path.join(__dirname,'..','renderer','chat',file),'utf8'),ctx);
   return { ctx, elements, load };

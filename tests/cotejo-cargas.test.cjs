@@ -311,7 +311,7 @@ test('P4: lee NODO de la más nueva, no crea filas repetidas y no marca de a mon
 
 test('AdminOnline: busca a un jugador con Filtros → Buscar por alias → Aplicar, y después limpia el filtro', () => {
   const pre = fs.readFileSync(path.join(ROOT, 'agent-preload-adminonline.js'), 'utf8');
-  assert.match(pre, /async function _aplicarFiltroAlias\(alias\)/);
+  assert.match(pre, /async function _aplicarFiltroAlias\(alias, cortar = \(\) => false\)/);
   assert.match(pre, /buscar por alias/i);
   assert.match(pre, /findByText\(\/\^aplicar\$\/i, 'button'\)/);
   assert.match(pre, /findByText\(\/\^limpiar filtros\$\/i, 'button'\)/);
@@ -368,4 +368,29 @@ test('"Lo vi" va por movimiento: las copias y lo ya visto no vuelven a salir en 
   assert.equal(mismoMovimiento(vista, alerta), true, 'la alerta para el admin lleva el N° de Chunior en su detalle');
   const salen = avisosParaMostrar([a, copia, otra, vista, alerta]);
   assert.deepEqual(Array.from(salen, h => h.id), [1, 3], 'una por movimiento; la alerta del movimiento ya visto no sale');
+});
+
+// Drex, 26/12: el saldo del agente sale de "Mi crédito" o del movimiento más nuevo; sin movimientos muestra un cartel.
+test('Drex: saldo en fichas desde "Mi crédito", desde el último movimiento, y agente sin movimientos', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'agent-preload.js'), 'utf8').replace(/\r\n/g, '\n');
+  const sacar = (n) => src.match(new RegExp('function ' + n + '\\([\\s\\S]*?\\n\\}'))[0];
+  const tabla = (ths, celda, texto) => ({ querySelectorAll: (s) => (/columnheader/.test(s) ? ths : ths.concat(texto || [])).map((t) => ({ textContent: t })), querySelector: () => (celda ? { textContent: celda } : null) });
+  const mov = ['Fecha', 'Tipo', 'Estado', 'Cantidad', 'Alias', 'Balance'], doc = { t: [] };
+  const f = new Function('document', 'isVisible', 'normalizeText', ['parseMoney', '_saldoCreditoDrex', '_saldoUltimoMovDrex', '_sinMovimientosDrex'].map(sacar).join('\n') + '\nreturn { _saldoCreditoDrex, _saldoUltimoMovDrex, _sinMovimientosDrex };')(
+    { querySelectorAll: () => doc.t }, () => true, (s) => String(s).replace(/\s+/g, ' ').trim());
+  assert.equal(f._saldoCreditoDrex([tabla(mov, 'ARS 5.00'), tabla(['Cantidad'], 'ARS\u00a016,917.36')]).value, 16917.36);
+  assert.equal(f._saldoCreditoDrex([tabla(mov, 'ARS 5.00')]), null, 'nunca toma la tabla de movimientos');
+  assert.equal(f._saldoUltimoMovDrex([{ ms: 1, balance: 'ARS 10.00' }, { ms: 9, balance: 'ARS 1,250.50' }, { ms: 10, balance: '' }]).value, 1250.5);
+  doc.t = [tabla(['Cantidad'], 'ARS 1'), tabla(mov, null, 'No se encontraron resultados  ')]; assert.equal(f._sinMovimientosDrex(), true);
+  for (const otro of ['', 'Loading...', 'Error: no se encontraron resultados del servidor', 'Sin datos']) { doc.t = [tabla(mov, null, otro)]; assert.equal(f._sinMovimientosDrex(), false, 'sin el cartel exacto no se afirma: ' + otro); }
+  doc.t = [tabla(mov, '26/12/2026 10:00:00', 'No se encontraron resultados')]; assert.equal(f._sinMovimientosDrex(), false);
+});
+test('Drex: sin filas hay tres respuestas distintas, y sólo el cartel conocido dice "no hay cargas"', async () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'agent-preload.js'), 'utf8').replace(/\r\n/g, '\n');
+  const cuerpo = src.slice(src.indexOf('async function leerMovimientosCredito('), src.indexOf('\n}\n', src.indexOf('async function leerMovimientosCredito(')) + 2);
+  const leer = (vacia, bloqueada, ve) => { let t = 0; return new Function('window', 'document', 'now', 'delay', 'pageNeedsLogin', '_loginEnCurso', '_filasMovDrex', '_sinMovimientosDrex', '_saldoCreditoDrex', '_saldoUltimoMovDrex', 'pageIsBlocked', '_loQueMuestraDrex', 'clickElement', 'let _lecturas = 0, _soltadas = 0;\n' + cuerpo + '\nreturn leerMovimientosCredito({});')(
+    { location: { href: '/agents/activity' } }, { querySelectorAll: (s) => (/table/.test(s) ? [] : [{ textContent: 'Movimientos de crédito', getAttribute: () => 'true' }]) }, () => t, async (ms) => { t += ms; }, () => false, false, () => [], () => vacia, () => ({ raw: 'ARS 1.00', value: 1 }), () => null, () => bloqueada, () => ve, () => {}); };
+  const sin = await leer(true); assert.equal(sin.ok, true); assert.equal(sin.motivo, 'SIN_CARGAS'); assert.equal(sin.completo, false); assert.equal(sin.balance.value, 1);
+  const raro = await leer(false, false, 'Mantenimiento'); assert.equal(raro.ok, false); assert.equal(raro.motivo, 'DESCONOCIDO'); assert.match(raro.message, /Mantenimiento/);
+  const blo = await leer(false, true); assert.equal(blo.motivo, 'BLOQUEADA'); assert.equal(blo.pageError, true);
 });

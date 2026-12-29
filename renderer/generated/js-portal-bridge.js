@@ -94,6 +94,8 @@
   const withdrawalsExecution = mount(window.NodoPortalWithdrawalsExecution);
   const operationModal = mount(window.NodoPortalOperationModal);
   const operationExecution = mount(window.NodoPortalOperationExecution);
+  // El cartel nuevo de Aprobar: va después del cartel de siempre y de la ejecución, que usa.
+  if(window.NodoPortalCartelAprobar) mount(window.NodoPortalCartelAprobar);
   const chat = mount(window.NodoPortalChat);
 
   // Keep the public compatibility names used by HTML and later extensions.

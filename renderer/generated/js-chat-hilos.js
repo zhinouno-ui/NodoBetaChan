@@ -147,6 +147,7 @@
       last: ultimo ? { origen: deOperador ? ultimoDe : 'USUARIO', auto:s.ultimo_auto, operador:s.ultimo_operador||'', usuario: usuario, mensaje: ultimo, fecha: fechaUltimo } : null,
       _canalNuevo: true,
       _chatId: S(s.chat_id || s.id || ''),
+      _sesionId: Number(s.sesion_id || 0) || 0,
       _beta: s._beta === true,
       _betaPc: s._betaPc,
       _unreadServidor: s._beta ? (window.NodoBetaChat?.count(s.chat_id) ?? Number(s.sin_leer)) : undefined
@@ -304,11 +305,12 @@
   function tipoSol(s){return U(s?.TIPO||s?.TIPO_SOLICITUD||s?.tipo)}
 
   const ACCEPT_KEY="nodo_chat_accepted_users_v2";
-  function getAccepted(){try{return JSON.parse(localStorage.getItem(ACCEPT_KEY)||"{}")}catch(_e){return{}}}
+  function getAccepted(){return NodoChatMetrics.leerGuardado(ACCEPT_KEY,localStorage)}
+  function guardarAceptados(map){try{NodoChatMetrics.guardar(ACCEPT_KEY,map,localStorage)}catch(e){console.warn("chats aceptados:",e)}}
   function setAccepted(usuario, masterId){
     const map=getAccepted();
     map[U(usuario)]={accepted:true,masterId:Number(masterId||0)||null,at:new Date().toISOString()};
-    localStorage.setItem(ACCEPT_KEY,JSON.stringify(map));
+    guardarAceptados(map);
   }
   function accInfo(usuario){return getAccepted()[U(usuario)]||null}
   function isAccepted(usuario){return !!accInfo(usuario)?.accepted}
@@ -321,10 +323,19 @@
   function getSavedMsgs(ticket){try{return JSON.parse(localStorage.getItem(storageKey(ticket))||"[]")}catch(_e){return[]}}
   function setSavedMsgs(ticket,msgs){try{localStorage.setItem(storageKey(ticket),JSON.stringify(msgs||[]));return true;}catch(_e){return false;}}
   const betaRetries=new Map(), betaCargando=new Set();
+  // Las conversaciones del mismo jugador se juntan en una fila y la principal pasa a ser la más nueva: la que
+  // está abierta sigue siendo la misma si comparte alguna conversación con la de antes.
+  function chatIdsDe(t){ return (Array.isArray(t?._chatIds)&&t._chatIds.length?t._chatIds:[t?._chatId]).map(S).filter(Boolean); }
   function freshTicket(ticket){
     if(!ticket) return null;
-    return ticketsAgrupadosFinal().find(t=>ticket._chatId ? t._chatId===ticket._chatId : ticket.id ? t.id===ticket.id : U(t.usuario)===U(ticket.usuario))||ticket;
+    const ids=chatIdsDe(ticket);
+    return ticketsAgrupadosFinal().find(t=>ids.length ? chatIdsDe(t).some(id=>ids.includes(id)) : ticket.id ? t.id===ticket.id : U(t.usuario)===U(ticket.usuario))||ticket;
   }
+
+  // De quién es lo que se escribe: la oficina y el jugador, o cualquiera de sus chats (ver cuadro-respuesta.js).
+  function conversacionDe(t){ return t?{clave:_pcActualChat()+"|"+NodoChatMetrics.chatKey(t),ids:chatIdsDe(t),quien:S(t.usuario)}:null; }
+  // Lo que ya se mandó pero espera su foto. Se ve en el hilo desde el Enter, y lo que se escribe después sale después.
+  const enCamino=[], fotoPendiente=new Map();
 
   function soporteRows(incluirCerrados){
     const arr=(window.V154P&&Array.isArray(V154P.solicitudes))?V154P.solicitudes:(Array.isArray(window.solicitudes)?window.solicitudes:[]);
@@ -340,36 +351,50 @@
   function normalizeThreadRow(m){
     return NodoChatMessage.normalize(m);
   }
+  // La lista se arma varias veces por vuelta con los mismos mensajes: cada uno se lee una sola vez, salvo que le
+  // hayan cambiado el texto, la hora o la foto. Lo que se devuelve es siempre una copia.
+  const _leidos=new WeakMap();
+  function recordarMensaje(raw,m,relleno,k,t){
+    const x={m,relleno,k,t,origen:raw?.origen,mensaje:raw?.mensaje,fecha:raw?.fecha,foto:raw?.imagen_url};
+    if(raw&&typeof raw==="object")_leidos.set(raw,x);
+    return x;
+  }
+  function leerMensaje(raw){
+    const x=_leidos.get(raw);
+    if(x&&x.origen===raw.origen&&x.mensaje===raw.mensaje&&x.fecha===raw.fecha&&x.foto===raw.imagen_url)return x;
+    const m=normalizeThreadRow(raw);
+    return recordarMensaje(raw,m,NodoChatMessage.isFiller(m),NodoChatMessage.key(m),toDate(m.fecha).getTime());
+  }
   function uniqThread(arr){
     const seen=new Map();
     const out=[];
     (arr||[]).forEach(raw=>{
-      const m=normalizeThreadRow(raw);
+      const x=leerMensaje(raw);
       // Todo hilo que se dibuja o se guarda pasa por acá: lo inventado no se ve y no se vuelve a
       // escribir (D-130).
-      if(NodoChatMessage.isFiller(m))return;
+      if(x.relleno)return;
       // La copia local y la del servidor comparten autor, fecha, texto e imagen. No usamos
       // solicitud_id porque la copia local puede no tenerlo; combinamos sus datos sin perderlo.
-      const k=NodoChatMessage.key(m);
-      if(seen.has(k)){
-        const index=seen.get(k);
-        out[index]=NodoChatMessage.merge(out[index],m);
+      const ya=seen.get(x.k);
+      if(ya){
+        ya.m=NodoChatMessage.merge(ya.m,x.m);
+        ya.t=toDate(ya.m.fecha).getTime();
         return;
       }
-      seen.set(k,out.length);out.push(m);
+      const nuevo={m:Object.assign({},x.m),t:x.t,k:x.k};
+      seen.set(x.k,nuevo);out.push(nuevo);
     });
-    out.sort((a,b)=>toDate(a.fecha)-toDate(b.fecha));
-    return out;
+    return out.sort((a,b)=>a.t-b.t).map(x=>{ recordarMensaje(x.m,x.m,false,x.k,x.t); return x.m; });
   }
 
   // ── Store LOCAL de chats CERRADOS (Con aislamiento por oficina y TTL 7 días) ────────
-  const CHATS_CERRADOS_KEY='nodo_chats_cerrados_v1';
+  const CHATS_CERRADOS_KEY='nodo_chats_cerrados_v1', TOPE_CERRADOS=300;
   function _pcActualChat(){
     return String((typeof pcOperativa!=="undefined"&&pcOperativa)||window.pcOperativa||"").toUpperCase().trim();
   }
   function _chatsCerradosAll(){
     try{
-      const map = JSON.parse(localStorage.getItem(CHATS_CERRADOS_KEY)||'{}')||{};
+      const map = NodoChatMetrics.leerGuardado(CHATS_CERRADOS_KEY,localStorage);
       const pc = _pcActualChat();
       const corte7Dias = Date.now() - (7 * 24 * 3600 * 1000);
       let cambio = false;
@@ -393,21 +418,29 @@
   function _chatsCerradosSave(map){
     try{
       const keys=Object.keys(map);
-      if(keys.length>300){ keys.map(k=>({k,f:toDate(map[k].fecha||0)})).sort((a,b)=>a.f-b.f).slice(0,keys.length-300).forEach(x=>delete map[x.k]); }
-      localStorage.setItem(CHATS_CERRADOS_KEY, JSON.stringify(map));
+      if(keys.length>TOPE_CERRADOS){ keys.map(k=>({k,f:toDate(map[k].fecha||0)})).sort((a,b)=>a.f-b.f).slice(0,keys.length-TOPE_CERRADOS).forEach(x=>delete map[x.k]); }
+      NodoChatMetrics.guardar(CHATS_CERRADOS_KEY,map,localStorage);
     }catch(_e){}
   }
+  // Se reescribía el archivo entero (hasta 300 conversaciones con su hilo) en cada redibujo de la lista, cada 4
+  // segundos, aunque no hubiera cambiado nada: la hora de guardado siempre era otra. Se guarda sólo si cambió.
   function _chatsCerradosGuardar(list){
     try{
       const map=_chatsCerradosAll(); let cambio=false;
-      const pc = _pcActualChat();
+      const pc = _pcActualChat(), guardados=Object.values(map);
+      // Con el tope lleno, uno más viejo que todos los guardados no entra: entraba y salía en cada vuelta.
+      const piso=guardados.length<TOPE_CERRADOS?-Infinity:Math.min(...guardados.map(c=>toDate(c.fecha||0).getTime()));
       (list||[]).forEach(g=>{
         if(!g || !g.cerrado) return;
         const key=U(g.usuario||''); if(!key) return;
-        map[key]={ id:g.id, usuario:g.usuario, telefono:g.telefono||'', thread:(g.thread||[]).slice(-200),
+        if(!map[key] && toDate(g.fecha||0).getTime()<=piso) return;
+        const nuevo={ id:g.id, usuario:g.usuario, telefono:g.telefono||'', thread:(g.thread||[]).slice(-200),
           masterId:g.masterId||null, solicitudId:g.solicitudId||'', fecha:g.fecha||'', mensaje:g.mensaje||'',
-          items:(g.items||[]).map(s=>({ID:idSol(s)})).filter(x=>x.ID), _cachedAt:new Date().toISOString(),
-          pc_codigo: pc };
+          items:(g.items||[]).map(s=>({ID:idSol(s)})).filter(x=>x.ID), _cachedAt:'', pc_codigo: pc };
+        const antes=map[key];
+        if(antes && JSON.stringify({...antes,_cachedAt:''})===JSON.stringify(nuevo)) return;
+        nuevo._cachedAt=new Date().toISOString();
+        map[key]=nuevo;
         cambio=true;
       });
       if(cambio) _chatsCerradosSave(map);
@@ -439,7 +472,7 @@
       g.mensaje=msgSol(s);
       g.solicitudId=S(sid||"");
       if(Array.isArray(m.chat_thread)&&m.chat_thread.length){
-        g.thread = uniqThread(g.thread.concat(m.chat_thread));
+        g.thread = g.thread.concat(m.chat_thread);   // se depura una vez, abajo, con todas sus consultas juntas
         g.accepted=true;
         g.masterId = Number(m.chat_master_id||m.master_id||sid||g.masterId||0)||g.masterId;
       }
@@ -451,6 +484,7 @@
     });
 
     const list=Array.from(map.values()).map(g=>{
+      g.thread=uniqThread(g.thread);
       const acc=accInfo(g.usuario);
       if(acc?.accepted){g.accepted=true;if(acc.masterId)g.masterId=acc.masterId}
       // Cerrado = TODAS sus solicitudes están en CERRADO/RESUELTA (el hilo sigue guardado en metadata).
@@ -462,7 +496,7 @@
         g.masterId=idSol(sorted[0])||Number(g.solicitudId)||0;
       }
       // Mensajes de solicitudes no presentes aún en thread.
-      const base=g.thread.slice();
+      const base=g.thread.slice(); let sumo=false;
       g.items.forEach(s=>{
         const sid=idSol(s);
         const mm=metaObj(s);
@@ -470,15 +504,15 @@
         if(!existing&&sid){
           const entry={origen:"USUARIO",usuario:g.usuario,mensaje:msgSol(s),fecha:fechaSol(s),solicitud_id:sid};
           if(mm.imagen_url)entry.imagen_url=mm.imagen_url;
-          base.push(entry);
+          base.push(entry); sumo=true;
         } else if(existing&&!existing.imagen_url&&mm.imagen_url){
           // La entrada ya existe en chat_thread pero sin imagen_url — parchear desde metadata
-          existing.imagen_url=mm.imagen_url;
+          existing.imagen_url=mm.imagen_url; sumo=true;
         }
       });
       // Mensajes locales no persistidos todavía.
-      base.push(...getSavedMsgs(g).map(m=>normalizeThreadRow(m)));
-      g.thread=uniqThread(base);
+      const locales=getSavedMsgs(g);
+      if(sumo||locales.length)g.thread=uniqThread(base.concat(locales));
       g.unread=g.thread.filter(m=>U(m.origen)==="USUARIO").length;
       g.last=g.thread[g.thread.length-1]||null;
       if(g.last){g.fecha=g.last.fecha;g.mensaje=g.last.mensaje}
@@ -497,9 +531,15 @@
       if(window._chatCanalNuevo){
         const porUsuario = new Map();
         list.forEach(g => { const k = U(g.usuario || ''); if(k) porUsuario.set(k, g); });
-        window._chatCanalNuevo.tickets(incluirCerrados).forEach(function(t){
+        // Se miran TAMBIÉN las conversaciones cerradas, aunque se hayan pedido sólo las abiertas: su
+        // solicitud de respaldo puede haber quedado abierta. El contador pedía sin cerradas y la contaba,
+        // la lista pedía con cerradas y no la mostraba: "Abiertos 3" sobre "No hay chats abiertos"
+        // (Juan, 25/12). Las abiertas van primero, para que se queden ellas con la solicitud.
+        const delCanal = window._chatCanalNuevo.tickets(true);
+        delCanal.filter(t=>!t.cerrado).concat(delCanal.filter(t=>t.cerrado)).forEach(function(t){
           const k = U(t.usuario || '');
           if(!k) return;
+          if(!t._beta && t.cerrado && !incluirCerrados) return;
           if(t._beta){
             // A user name is not a conversation identity. Only an explicit bridge
             // may reuse legacy ownership; two episodes of the same user stay separate.
@@ -507,8 +547,21 @@
             // el número del chat, y el mismo chat salía dos veces en la lista (Juan, 2/11).
             const sid=Number(t.solicitudId||0);
             const index=list.findIndex(g=>(g._chatId && g._chatId===t._chatId) || (!g._beta && sid && (g.items||[]).some(s=>idSol(s)===sid)));
-            if(index<0){list.push(t);return;}
+            // ¿Le queda un pedido vivo aparte de esta conversación cerrada? Uno posterior, o uno que nadie tomó.
+            const abierto=s=>!["CERRADO","RESUELTA"].includes(estadoSol(s))&&idSol(s)!==sid;
+            const vivo=g=>(g.items||[]).some(s=>abierto(s)&&(!g.accepted||toDate(fechaSol(s))>toDate(t.fecha)));
+            if(index<0){
+              // Un pedido viejo del mismo jugador, ya atendido, con otro número: se cerró con la conversación.
+              if(t.cerrado)list.forEach(g=>{if(!g._beta&&!g.cerrado&&U(g.usuario)===k&&!vivo(g)){g.cerrado=true;g.accepted=false;}});
+              if(!t.cerrado||incluirCerrados)list.push(t);
+              return;
+            }
             const old=list[index];
+            // Cerrada, pero con otro pedido vivo: ese pedido no se esconde.
+            if(t.cerrado&&!old.cerrado&&vivo(old)){
+              if(incluirCerrados)list.push(t);
+              return;
+            }
             list[index]={...old,...t,items:old.items,masterId:old.masterId,_legacyThread:old.thread,
               solicitudId:old.solicitudId,_legacyOwner:true,_betaLinked:true};
             return;
@@ -536,6 +589,9 @@
         list.sort((a,b)=>toDate(b.fecha)-toDate(a.fecha));
       }
     }catch(_e){}
+    // Una fila por jugador: sus conversaciones abiertas del canal nuevo se ven juntas (NodoChatMessage.unaPorJugador).
+    try{ const unidas=NodoChatMessage.unaPorJugador(list); list.length=0; list.push(...unidas); }catch(_e){}
+    if(!incluirCerrados){ const vivas=list.filter(t=>!t.cerrado); list.length=0; list.push(...vivas); }
 
     if(incluirCerrados){
       // 1) Persistir los cerrados que SÍ vinieron del server (con su hilo actualizado).
@@ -548,7 +604,7 @@
           if(presentes.has(k)) return;
           const c=store[k]||{};
           const items=(c.items||[]).map(it=>({ID:it.ID,SOLICITUD_ID:it.ID,ESTADO:"CERRADO",TIPO:"SOPORTE",metadata:{}}));
-          const thread=Array.isArray(c.thread)?c.thread:[];
+          const thread=Array.isArray(c.thread)?c.thread.slice():[];
           list.push({ id:c.id||("TICKET_"+k.replace(/[^A-Z0-9]/g,"_")), usuario:c.usuario||k, telefono:c.telefono||"",
             items:items, fecha:c.fecha||"", mensaje:c.mensaje||"", solicitudId:c.solicitudId||"",
             masterId:c.masterId||null, accepted:false, thread:thread, cerrado:true,
@@ -679,10 +735,7 @@
     let pool=tab==="cerrados"?cerrados:tab==="abiertos"?abiertos:espera;
     if(q)pool=pool.filter(t=>coincideBusqueda(t,q));
 
-    try{
-      window.nodoChatRefreshUnread?.();
-      try{ window.__wq2EnEspera=espera.length; }catch(_e){} // fuente ACTUAL de "sin leer" (el banner de Inicio la usa)
-    }catch(_e){}
+    window.__wq2EnEspera=espera.length; // fuente ACTUAL de "sin leer" (el banner de Inicio la usa)
 
     const tabBtn=(id,label,count,active)=>`<button class="wq2-tab${active?" active":""}" onclick="wq2SetTab('${id}')">${label}${count?` <span class="wq2-count">${count}</span>`:""}</button>`;
     const beta=window.NodoBetaChat?.active();
@@ -883,6 +936,7 @@
     ensureCss();
     const bodies=[document.getElementById("chatBody"),document.getElementById("v15ChatBody")].filter(Boolean);
     if(!bodies.length)return;
+    window.NodoCuadro?.abrir(conversacionDe(window.__nodoChatCurrentTicket));
     // Smart scroll: solo bajar automático si ya estaba cerca del final
     const atBottom=bodies.map(box=>(box.scrollHeight-box.scrollTop-box.clientHeight)<100);
     const ticket=window.__nodoChatCurrentTicket;
@@ -924,15 +978,22 @@
     // dedup-ea (mismo origen+fecha+mensaje), así el server y el local no se duplican, y los mensajes
     // aún-no-propagados al server igual se ven y sobreviven una recarga.
     const betaPage=fresh._beta?window._chatCanalNuevo?.paginaMensajes(fresh._chatId):null;
-    // Sin los mensajes en memoria se dibujaba la conversación vacía y nadie los volvía a pedir.
-    if(fresh._beta&&!betaPage&&fresh._chatId&&!betaCargando.has(S(fresh._chatId))){
-      const id=S(fresh._chatId);betaCargando.add(id);
+    // Sin los mensajes en memoria se dibujaba la conversación vacía y nadie los volvía a pedir. Con varias
+    // conversaciones del mismo jugador juntas, se piden todas y se ven en un solo hilo.
+    const idsBeta=fresh._beta?chatIdsDe(fresh):[];
+    for(const id of idsBeta){
+      if(window._chatCanalNuevo?.paginaMensajes(id)||betaCargando.has(id)) continue;
+      betaCargando.add(id);
       Promise.resolve(window._chatCanalNuevo?.mensajesDe?.(id))
-        .then(()=>{if(S(window.__nodoChatCurrentTicket?._chatId)===id&&window._chatCanalNuevo?.paginaMensajes(id))renderChatConversationStep5();},e=>console.warn('mensajes del chat:',e))
+        .then(()=>{if(chatIdsDe(window.__nodoChatCurrentTicket).includes(id)&&window._chatCanalNuevo?.paginaMensajes(id))renderChatConversationStep5();},e=>console.warn('mensajes del chat:',e))
         .finally(()=>betaCargando.delete(id));
     }
-    if(fresh._beta) fresh.thread=(betaPage?.rows||[]).concat((betaPage?.legacy_thread||[]).map(m=>({...m,id:null,_legacy:true})));
-    const combined=(fresh.thread||[]).concat(getSavedMsgs(fresh));
+    if(fresh._beta) fresh.thread=idsBeta.flatMap(id=>{
+      const p=window._chatCanalNuevo?.paginaMensajes(id);
+      return (p?.rows||[]).map(m=>({...m,_chat:id})).concat((p?.legacy_thread||[]).map(m=>({...m,id:null,_legacy:true,_chat:id})));
+    });
+    const suya=conversacionDe(fresh);
+    const combined=(fresh.thread||[]).concat(getSavedMsgs(fresh),enCamino.filter(x=>NodoCuadroRespuesta.misma(x.conv,suya)).map(x=>({...x.msg,imagen_url:x.foto?.base64||"",_enCamino:true})));
     // Canonical IDs identify messages. Equal text/time does not prove two
     // historical messages or a legacy projection are the same event.
     const msgs=fresh._beta ? [...combined.reduce((map,raw,index)=>{
@@ -966,6 +1027,8 @@
     if(fresh._beta && betaPage?.has_more) html+=`<div style="text-align:center;margin:0 0 10px"><button class="mini-btn gray" onclick="nodoMasMensajesBeta()">Cargar mensajes anteriores</button></div>`;
     // Con _chatId los mensajes llegan después de abrir: hilo vacío ahí no significa que no escribió.
     if(!msgs.length && !fresh._chatId) html+=`<div class="wq2-row system"><div class="wq2-bubble">El jugador todavía no escribió nada.</div></div>`;
+    // Los botones para resolver van sólo en el último pedido del asistente: los de antes ya pasaron.
+    const pedidoFinal=msgs.slice().reverse().find(m=>NodoChatMessage.role(m)==="USUARIO"&&NodoChatMessage.resumenAsistente(m));
     msgs.forEach(m=>{
       const op=NodoChatMessage.role(m)==="OPERADOR";
       const imgSrc=m.imagen_url||m.imagen||"";
@@ -987,7 +1050,7 @@
       // asistente no los contesta: lo tiene que ver una persona, y acá se le dice al operador en palabras.
       const delicado=NodoChatMessage.role(m)==="USUARIO"&&String(m.auto_caso||"").toUpperCase()==="DERIVAR_HUMANO"
         ?`<div class="wq2-delicado" style="margin-top:6px;padding:6px 8px;border-radius:8px;background:rgba(248,113,113,.14);border:1px solid rgba(248,113,113,.45);color:#fecaca;font-size:11.5px;line-height:1.35">⚠️ <b>Mensaje delicado.</b> Habla de angustia o de no poder parar de jugar. El asistente no contesta estos mensajes: respondé vos, con calma.</div>`:"";
-      html+=`<div${receipt} class="wq2-row ${NodoChatMessage.className(m)}"><div class="wq2-bubble"><div class="wq2-author">${E(NodoChatMessage.author(m,fresh.usuario))}</div>${fichaResumenAsistente(m)||E(NodoChatMessage.visibleText(m)).replace(/\n/g,"<br>")}${delicado}${imgHtml}<div class="wq2-time" title="${E(m.fecha)}">${hora(m.fecha)}${editedTag}${editBtn}${retryBtn}</div></div></div>`;
+      html+=`<div${receipt} class="wq2-row ${NodoChatMessage.className(m)}"><div class="wq2-bubble"><div class="wq2-author">${E(NodoChatMessage.author(m,fresh.usuario))}</div>${fichaResumenAsistente(m,m===pedidoFinal?fresh:null)||E(NodoChatMessage.visibleText(m)).replace(/\n/g,"<br>")}${delicado}${imgHtml}<div class="wq2-time" title="${E(m.fecha)}">${hora(m.fecha)}${m._enCamino?" · mandando la foto…":""}${editedTag}${m._enCamino?"":editBtn}${retryBtn}</div></div></div>`;
     });
     html+=`</div>`;
     bodies.forEach((box,i)=>{
@@ -996,7 +1059,8 @@
         if(atBottom[i])box.scrollTop=box.scrollHeight;
       }
     });
-    if(fresh._beta) window.NodoBetaChat?.observeRendered(fresh,bodies,msgs);
+    // El visto se confirma por conversación: acá sólo los de la principal (el servidor rechaza los de otra).
+    if(fresh._beta) window.NodoBetaChat?.observeRendered(fresh,bodies,msgs.filter(m=>!m._chat||m._chat===S(fresh._chatId)));
   }
   window.renderChatMensajes=renderChatConversationStep5;
   window.v15RenderChatMensajes=renderChatConversationStep5;
@@ -1145,29 +1209,56 @@
   window.enviarChat=async function(inputId){
     const ticket=window.__nodoChatCurrentTicket;
     if(!ticket){alert("Abrí un chat primero.");return{ok:false}}
-    const input=document.getElementById(inputId==="v15ChatInput"?inputId:"chatInput")||document.getElementById("v15ChatInput");
-    const msg=S(input?.value).trim();
-    // Si hay una imagen subiendo, esperar a que termine para mandar la URL liviana (no el base64 pesado)
-    if(window.chatImagenBase64 && !window.chatImagenUrl && window._chatImgUploadPromise){
-      try{ await window._chatImgUploadPromise; }catch(_e){}
+    const conv=conversacionDe(ticket);
+    NodoCuadro.abrir(conv);
+    const {texto:msg,foto}=NodoCuadro.tomar(inputId);
+    if(!msg&&!foto)return{ok:true};
+    const msgObj={origen:"OPERADOR",tipo:"OPERADOR",usuario:ticket.usuario,operador:(window.operador?.usuario||window.operador?.nombre||"panel"),mensaje:msg,fecha:new Date().toISOString()};
+    // La foto puede estar subiendo todavía. Se espera acá, con el jugador ya elegido: el operador sigue con otro chat.
+    const antes=fotoPendiente.get(conv.clave);
+    let imagen="";
+    if(foto||antes){
+      const espera={conv,foto,msg:msgObj};
+      enCamino.push(espera);
+      foto?.lista.then(renderChatConversationStep5,()=>{});
+      renderChatConversationStep5();
+      const lista=(async()=>{await antes;return foto?NodoCuadro.direccion(foto):"";})();
+      const turno=lista.catch(()=>{});
+      fotoPendiente.set(conv.clave,turno);
+      let error=null;
+      try{imagen=await lista;}catch(e){error=e;}
+      enCamino.splice(enCamino.indexOf(espera),1);
+      if(fotoPendiente.get(conv.clave)===turno)fotoPendiente.delete(conv.clave);
+      if(error){
+        NodoCuadro.devolver(conv,msg);
+        try{toast("No se pudo leer la foto para "+ticket.usuario+". El mensaje no salió: pegala de nuevo.","red");}catch(_e){}
+        renderChatConversationStep5();
+        return{ok:false,error};
+      }
     }
-    const imagen=window.chatImagenUrl||window.chatImagenBase64||"";
-    if(!msg&&!imagen)return{ok:true};
 
     const fresh=freshTicket(ticket);
     const saved=getSavedMsgs(fresh);
-    const msgObj={origen:"OPERADOR",tipo:"OPERADOR",usuario:fresh.usuario,operador:(window.operador?.usuario||window.operador?.nombre||"panel"),mensaje:msg,fecha:new Date().toISOString()};
+    msgObj.usuario=fresh.usuario;
     if(imagen)msgObj.imagen_url=imagen;
     saved.push(msgObj);
     setSavedMsgs(fresh,saved);
-    if(input)input.value="";
-    try{window.chatImagenBase64="";window.chatImagenUrl=null;if(typeof quitarImagenChat==="function")quitarImagenChat();}catch(_e){}
     renderChatConversationStep5();
 
     try{
       await persistirChatStep5(fresh,"RESPONDIDO_PANEL",msgObj);
       // El reply va al chat_thread de la solicitud SOPORTE; el portal lo lee con landing_portal_chat_thread_get (arreglado para usuarios nuevos sin vínculo).
       try{if(typeof toast==="function")toast("Respuesta guardada para portal","green")}catch(_e){}
+      // Contestada la conversación, las anteriores del mismo jugador que se veían juntas ya no esperan nada: se
+      // cierran en silencio y queda una sola. Si alguna no se puede cerrar, sigue junta en la misma fila.
+      try{
+        const principal=S(fresh._chatId), viejas=fresh._beta?chatIdsDe(fresh).filter(id=>id!==principal):[];
+        if(viejas.length&&typeof window.panelAPI?.rpc==='function'){
+          await Promise.all(viejas.map(id=>Promise.resolve(window.panelAPI.rpc('panel_v14_cerrar_chat_json',{p_session_id:null,p_chat_id:id,p_motivo:''}))
+            .then(r=>{if(r&&r.error)console.warn('cerrar la conversación anterior:',r.error);},e=>console.warn('cerrar la conversación anterior:',e))));
+          try{await window._chatCanalNuevo?.cargar?.(true);}catch(_e){}
+        }
+      }catch(_e){}
       // Push al usuario en el portal
       try{
         const _pu=String(fresh.usuario||"").toLowerCase().trim();
@@ -1217,11 +1308,66 @@
     betaRetries.set(key,pending);return pending;
   };
 
-  // El pedido a una persona que arma el asistente del Portal, como ficha (Juan, 23/11: "hay que mejorar estos
-  // mensajes"): qué quiere, qué eligió, y su última carga y último retiro con el estado a la vista.
-  function fichaResumenAsistente(m){
+  // El pedido a una persona que arma el asistente del Portal, como ficha. Juan, 26/12: "nosotros jamás vimos las grandes
+  // explicaciones del chat… vos cómo resolverías con esa información… los resúmenes deben de estar bien planteados".
+  // Qué pasó, qué pide, qué hubo antes y qué ya se le dijo; y, en el último, lo que lo resuelve en un toque.
+  const fichasPedidas=new Map();   // usuario → lectura pedida desde acá. No se mezcla con la de los retiros abiertos.
+  function accionesResumen(r,ticket){
+    if(!ticket)return "";
+    const u=S(ticket.usuario),real=u&&!/^(ayuda|nuevo)-\d+$/i.test(u),pedido=(r.quePaso&&r.quePaso.pedido)||(r.ultimo&&r.ultimo.pedido)||"";
+    const bt=(texto,hace,valor,mas)=>'<button type="button" class="mini-btn '+(mas||"gray")+'" data-usuario="'+E(valor)+'"'+(pedido?' data-pedido="'+E(pedido)+'"':"")+' onclick="'+hace+'(this)">'+texto+'</button>';
+    const deQuien=r.otroUsuario||(real&&/fichas/i.test((r.quePaso?r.quePaso.texto:"")+" "+r.pide)?u:"");
+    const botones=[],lecturas=[];
+    if(deQuien&&window.ctrlElectron){
+      const leyendo=(window._fichasLeyendo||{})[deQuien.toLowerCase()];
+      botones.push(leyendo?'<button type="button" class="mini-btn blue" disabled>Leyendo las fichas…</button>':bt('Leer las fichas de '+E(deQuien),"nodoResumenFichas",deQuien,"blue"));
+      [...new Set([deQuien.toLowerCase(),u.toLowerCase()])].forEach(k=>{
+        const l=fichasPedidas.get(k);
+        if(l&&Date.now()-l.ts<10*60*1000)lecturas.push('<b>'+E(l.usuario)+'</b> tiene <b>'+E(Math.floor(l.saldo).toLocaleString("es-AR"))+' fichas</b> · leído a las '+E(hora(l.ts)));
+      });
+    }
+    if(real&&r.clave)botones.push(bt("Cambiarle la clave","nodoResumenClave",u,"blue"));
+    if(pedido)botones.push(bt("Ver el pedido","nodoResumenPedido",u));
+    return (lecturas.length?'<div style="margin-top:7px;color:#86efac">'+lecturas.join("<br>")+'</div>':"")
+      +(botones.length?'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">'+botones.join("")+'</div>':"");
+  }
+  window.nodoResumenPedido=function(btn){
+    const id=S(btn?.dataset?.pedido),u=S(btn?.dataset?.usuario);
+    const esta=[(window.V154P||{}).solicitudes,window._histUnificadoCache,window._historialData].some(l=>(l||[]).some(x=>x&&S(x.ID||x.SOLICITUD_ID||x.solicitud_id||x.id)===id));
+    if(esta&&typeof window.abrirExpedienteSolicitud==="function")return window.abrirExpedienteSolicitud(id,true);
+    // Ya no está entre lo que NODO tiene cargado: la ficha del jugador trae todo lo suyo.
+    if(u&&typeof window.abrirPerfilJugador==="function")window.abrirPerfilJugador(u);
+  };
+  window.nodoResumenClave=function(btn){
+    const u=S(btn?.dataset?.usuario);
+    if(u&&typeof window.cambiarClaveJugador==="function")window.cambiarClaveJugador(u);
+  };
+  window.nodoResumenFichas=async function(btn){
+    const u=S(btn?.dataset?.usuario),k=u.toLowerCase();
+    if(!u||typeof window.revisarFichasRetiro!=="function")return;
+    btn.disabled=true;btn.textContent="Leyendo las fichas…";
+    // Con un retiro abierto se lee contra lo que pidió. Sin uno, la lectura no queda para la bandeja: con monto cero
+    // le pondría "alcanza" al próximo retiro que mande.
+    const abierto=((window.V154P||{}).solicitudes||[]).find(s=>U(s.USUARIO)===U(u)&&/RETIRO/i.test(S(s.TIPO||s.TIPO_SOLICITUD))&&!(window._estadoYaCerrado&&window._estadoYaCerrado(s.ESTADO)));
+    const monto=abierto?Number(abierto.MONTO_REAL||abierto.MONTO_DECLARADO||0):0;
+    let r=null;
+    try{r=await window.revisarFichasRetiro({usuario:u,monto,forzar:true});}catch(_e){}
+    if(!monto&&window._retiroSaldoCheck)delete window._retiroSaldoCheck[k];
+    if(r&&r.confiable===true&&typeof r.saldo==="number")fichasPedidas.set(k,{usuario:u,saldo:r.saldo,ts:r.ts||Date.now()});
+    else{try{toast((r&&r.error)||"No se pudieron leer las fichas. Probá de nuevo.","yellow");}catch(_e){}}
+    renderChatConversationStep5();
+  };
+  function fichaResumenAsistente(m,ticket){
     const r=window.NodoChatMessage&&NodoChatMessage.resumenAsistente?NodoChatMessage.resumenAsistente(m):null;
     if(!r)return "";
+    if(r.quePaso||r.pide||r.clave||r.antes||r.ultimo){
+      const fila=(titulo,html)=>html?'<div style="margin-top:6px"><div style="color:#94a3b8;font-size:11px;font-weight:700">'+titulo+'</div><div style="overflow-wrap:anywhere">'+html+'</div></div>':"";
+      const may=t=>E(S(t).charAt(0).toUpperCase()+S(t).slice(1)),hecho=h=>h?may(h.texto)+(h.detalle.length?'<div style="color:#cbd5e1;font-size:12px">'+h.detalle.map(may).join(" · ")+'</div>':""):"";
+      return '<div style="font-weight:800">🙋 '+may(r.tema||"una consulta")+'</div>'
+        +fila("Qué pasó",hecho(r.quePaso))+fila("Qué pide",r.pide?'<b>'+may(r.pide)+'</b>':"")+fila("Su clave",may(r.clave))
+        +fila("Antes",may(r.antes))+fila("Lo último que hizo",hecho(r.ultimo))+fila("Tiene en curso",may(r.enCurso))+fila("Ya se le explicó",may(r.explicado))
+        +(r.resto?'<div style="margin-top:6px">'+E(r.resto)+'</div>':"")+accionesResumen(r,ticket);
+    }
     const color=e=>/no aprobad|rechaz|cancel/i.test(e)?"#fca5a5":/pagad|acreditad|aprobad/i.test(e)?"#86efac":"#fde68a";
     const ops=r.operaciones.map(o=>'<div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin-top:4px">'
       +'<b style="color:'+(o.tipo==="RETIRO"?"#fb923c":"#22c55e")+'">'+(o.tipo==="RETIRO"?"⬇️ Último retiro":"⬆️ Última carga")+'</b>'
@@ -1382,7 +1528,7 @@
       // Cerrar "para la vista" y no en la base es lo peor de los dos mundos: el operador la da
       // por resuelta y le vuelve sola.
       if(!algoSeCerro) throw new Error("no encontré qué cerrar en esta consulta");
-      const map=getAccepted(); delete map[U(ticket.usuario)]; localStorage.setItem(ACCEPT_KEY,JSON.stringify(map));
+      const map=getAccepted(); delete map[U(ticket.usuario)]; guardarAceptados(map);
       window.__nodoChatCurrentTicket=null;window.__nodoChatCurrentUser="";
       if(window.V154P) window.V154P.chatActual=null;
       window.chatActualId=null; window.v15ChatActualId=null;
@@ -1479,10 +1625,40 @@
       return !isNaN(ts) && ts > 0 && (ahora - ts) > limite;
     });
 
-    if(!aVencer.length) return;
+    // Lo mismo para las conversaciones del canal nuevo, que no son solicitudes y nunca se cerraban solas: en P4
+    // quedaban 204 abiertas el 17/12, 71 de ellas ya contestadas y quietas (Juan: "el chat permanece igual").
+    // Mismo criterio: lo último lo dijo el cajero (o el asistente) y pasaron 24 h. Sin contestar no se toca.
+    const betaVencidas = [];
+    try{
+      for(const t of (window._chatCanalNuevo?.tickets?.(false) || [])){
+        if(!t || !t._beta || t.cerrado || !t._chatId) continue;
+        const ult = t.last;
+        if(!ult || U(ult.origen||"") === "USUARIO") continue;
+        const ts = new Date(ult.fecha || t.fecha || 0).getTime();
+        if(!isNaN(ts) && ts > 0 && (ahora - ts) > limite) betaVencidas.push(t);
+      }
+    }catch(_e){}
+
+    if(!aVencer.length && !betaVencidas.length) return;
 
     let cerrados = 0;
     const nombres = [];
+    for(const t of betaVencidas){
+      try{
+        if(typeof window.panelAPI?.rpc!=='function') break;
+        // Motivo vacío: se cierra en silencio, sin escribirle nada al jugador.
+        const r = await window.panelAPI.rpc('panel_v14_cerrar_chat_json',{ p_session_id:null, p_chat_id:String(t._chatId), p_motivo:'' });
+        if(r && r.error) throw new Error(r.error.message || 'no se pudo cerrar');
+        // Y su solicitud puente, si es una consulta: una carga o un retiro atados al chat no se tocan.
+        const sid = Number(t.solicitudId||0);
+        if(sid && soporteRows(true).some(s=>Number(idSol(s))===sid)){
+          await actualizarSolicitudPortal(sid,"CERRADO",{ chat_estado:"CERRADO", chat_auto_cerrado_at:new Date().toISOString() });
+        }
+        if(t.usuario) nombres.push(t.usuario);
+        cerrados++;
+      }catch(e){ console.warn("[auto-close canal nuevo]",t._chatId,e); }
+    }
+    if(betaVencidas.length){ try{ await window._chatCanalNuevo?.cargar?.(true); }catch(_e){} }
     for(const s of aVencer){
       const sid = idSol(s);
       if(!sid) continue;
@@ -1493,7 +1669,7 @@
         });
         // Limpiar del mapa de aceptados
         const usuario = usuarioSol(s);
-        if(usuario){const map=getAccepted();delete map[U(usuario)];localStorage.setItem(ACCEPT_KEY,JSON.stringify(map));}
+        if(usuario){const map=getAccepted();delete map[U(usuario)];guardarAceptados(map);}
         if(usuario) nombres.push(usuario);
         cerrados++;
       }catch(e){console.warn("[auto-close]",sid,e);}
@@ -1554,7 +1730,7 @@
           removidos++;
         }
       }
-      localStorage.setItem(ACCEPT_KEY, JSON.stringify(accepted));
+      guardarAceptados(accepted);
 
       // 3. Limpiar claves huérfanas nodo_chat_local_master_* y nodo_chat_local_*
       for(let i = localStorage.length - 1; i >= 0; i--){
@@ -1716,12 +1892,15 @@
       if(solTicket) return solTicket;
     }
 
-    // Prioridad 3: Si el ticket actual de chat tiene una imagen reciente enviada por el usuario
+    // Prioridad 3: Si el ticket actual de chat tiene una imagen reciente enviada por el usuario. No hay pedido:
+    // la tarjeta no puede aprobar nada. Antes llevaba el número de la consulta de soporte y "Aprobar" abría esa
+    // consulta como si fuera una carga: sin usuario, con el monto en negativo y saliendo como retiro (Juan, 16/12).
     if(window.__nodoChatCurrentTicket){
       const imgReciente = fotosDelJugadorEnElChat()[0] || null;
       if(imgReciente){
         return {
-          ID: window.__nodoChatCurrentTicket.masterId || window.__nodoChatCurrentTicket.solicitudId || 'CHAT',
+          _desdeChat: true,
+          ID: 'CHAT',
           USUARIO: usuario,
           TIPO: 'CARGA',
           MONTO_DECLARADO: 0,
@@ -1803,7 +1982,8 @@
         _yaProcesadoPrevio: {
           hora: '14:20',
           opId: '88391',
-          monto: 10000
+          monto: 10000,
+          cerca: true
         },
         _simOcr: {
           esComprobante: true,
@@ -1820,12 +2000,30 @@
     return null;
   }
 
-  // ── 4. Chequeo anti-duplicados en historial ──────────────────────────────────
-  function verificarSiMontoYaProcesado(usuario, monto, tipo){
+  // ── 4. ¿Ya se le acreditó este mismo monto? ──────────────────────────────────
+  // Devuelve la última igual de las 12 horas anteriores. `cerca` dice si parece repetida: se acreditó hasta 10 minutos
+  // antes de este pedido, después de que entró, o es de este mismo pedido. Más vieja es sólo un dato: puede ser la misma
+  // transferencia, y eso se ve en la hora del movimiento (Juan, 26/12: "explica que PUEDE ser una vieja pero sin
+  // imposibilitar"). Medido en 7 oficinas, 14 días: con otra igual de hace 2 minutos o menos se rechaza el 44 %; hasta 5,
+  // el 8 %; hasta 10, el 4 %; de ahí en adelante, lo mismo que una carga cualquiera. Y en P4 una de cada tres tiene otra
+  // igual en las 12 horas anteriores: avisar en amarillo por todas enseñaba a no mirar el aviso.
+  const REPETIDA_MS = 10 * 60 * 1000;
+  const SI_ACREDITO = /^(OK|ACREDITADA|APROBADA|COMPLETADA|PAGADA|SIN_COMPROBAR)$/;   // una con error o revertida no se acreditó
+  function horaDe(ms){
+    try{ return new Date(ms).toLocaleTimeString('es-AR', { timeZone:'America/Argentina/Buenos_Aires', hour:'2-digit', minute:'2-digit', hour12:false }); }
+    catch(_e){ return ''; }
+  }
+  function haceRato(ms){
+    const min = Math.max(0, Math.round((Date.now() - ms) / 60000));
+    return min < 1 ? 'recién' : (min < 60 ? 'hace ' + min + ' min' : 'hace ' + Math.round(min / 60) + ' h');
+  }
+  function verificarSiMontoYaProcesado(usuario, monto, tipo, pedido){
     if(!usuario || !monto) return null;
     const u = String(usuario).trim().toLowerCase();
     const t = String(tipo || 'CARGA').toUpperCase();
     const mNum = Math.abs(Number(monto));
+    const pedidoId = String((pedido && pedido.id) || '');
+    const pedidoMs = Date.parse((pedido && pedido.fecha) || '') || Date.now();
 
     const hist = Array.isArray(window._historialData)
       ? window._historialData
@@ -1833,22 +2031,35 @@
 
     const hace12hs = Date.now() - (12 * 60 * 60 * 1000);
 
+    let ultima = null, ultimaMs = 0, veces = 0, misma = false;
     for(const h of hist){
-      const uH = String(h.usuario || h.USUARIO || '').trim().toLowerCase();
-      const tH = String(h.tipo || h.TIPO || '').toUpperCase();
+      if(!h || String(h.usuario || h.USUARIO || '').trim().toLowerCase() !== u) continue;
+      if(String(h.tipo || h.TIPO || '').toUpperCase() !== t) continue;
       const mH = Math.abs(Number(h.monto || h.MONTO || 0));
       const fechaMs = new Date(h.created_at || h.fecha || 0).getTime();
-
-      if(uH === u && tH === t && mH === mNum && fechaMs >= hace12hs){
-        const fechaTxt = new Date(fechaMs).toLocaleTimeString('es-AR', {hour:'2-digit', minute:'2-digit'});
-        return {
-          hora: fechaTxt,
-          opId: h.id || h.solicitud_id || '—',
-          monto: mH
-        };
-      }
+      if(mH !== mNum || !(fechaMs >= hace12hs)) continue;
+      const estado = String(h.estado || h.ESTADO || '').toUpperCase();
+      if(estado && !SI_ACREDITO.test(estado)) continue;
+      // El bono y la devolución de un retiro van como CARGA, pero no son una transferencia del jugador.
+      if(h.reversion_de || String(h.origen || (h._raw && h._raw.origen) || '').toUpperCase() === 'PROMO_BONO') continue;
+      veces++;
+      if(pedidoId && String(h.solicitud_id || '') === pedidoId) misma = true;
+      if(!ultima || fechaMs > ultimaMs){ ultima = h; ultimaMs = fechaMs; }
     }
-    return null;
+    if(!ultima) return null;
+    return {
+      ts: ultimaMs,
+      hora: horaDe(ultimaMs),
+      hace: haceRato(ultimaMs),
+      cerca: misma || ultimaMs >= pedidoMs - REPETIDA_MS,
+      misma: misma,
+      veces: veces,
+      opId: ultima.id || ultima.solicitud_id || '—',
+      monto: mNum,
+      // Para el cartel nuevo de Aprobar: en qué billetera y quién.
+      billetera: String(ultima.billetera_nombre || ultima.BILLETERA_NOMBRE || '').trim(),
+      operador: String(ultima.operador || '').trim()
+    };
   }
 
   // ── 5. Análisis con Gemini Vision (con fallback automático de modelos) ───────
@@ -1999,6 +2210,13 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
     return fotos[0] || null;
   }
   try{ window._nodoFotoDelPedidoEnElChat = fotoDelPedidoEnElChat; }catch(_e){}
+  // Para el cartel nuevo de Aprobar (renderer/portal/cartel-aprobar.js): la lectura de la foto ya hecha (sin
+  // volver a pedirla), pedirla, y si ya se le acreditó el mismo monto. Son las mismas de esta tarjeta.
+  try{
+    window._nodoOcrDe = function(url){ return (url && ocrCache.has(url)) ? ocrCache.get(url) : null; };
+    window._nodoLeerComprobante = analizarComprobanteConGemini;
+    window._nodoMontoYaProcesado = verificarSiMontoYaProcesado;
+  }catch(_e){}
   async function renderBannerSolicitud(contenedorId, usuarioActual){
     const container = document.getElementById(contenedorId);
     if(!container) return;
@@ -2048,7 +2266,9 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
     const billetera = (billeteraDeclarada !== '—' && billeteraDeclarada !== '') ? billeteraDeclarada : ((ocr && ocr.banco) ? ocr.banco : '—');
 
     // Chequeo de duplicados en el día
-    const prev = sol._yaProcesadoPrevio || (monto > 0 ? verificarSiMontoYaProcesado(usuarioActual, monto, tipo) : null);
+    const anteriorIgual = sol._yaProcesadoPrevio || (monto > 0 ? verificarSiMontoYaProcesado(usuarioActual, monto, tipo, { id: solId, fecha: sol.FECHA_CREACION || sol.created_at || sol.fecha }) : null);
+    // En un retiro cualquiera de las últimas 12 h cuenta (es uno por día). En una carga, sólo la de hace un rato.
+    const prev = anteriorIgual && (anteriorIgual.cerca || !esCarga) ? anteriorIgual : null;
 
     // Determinar Semáforo (Verde, Ámbar, Rojo, Azul)
     let semaforo = 'ambar';
@@ -2059,7 +2279,7 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
 
     if(prev){
       semaforo = 'rojo';
-      resumenEstado = `⛔ ALERTA: Monto de ${fmtMoney(monto)} ya procesado a las ${prev.hora} (Op #${prev.opId})`;
+      resumenEstado = esCarga ? `⚠️ Ya se le acreditó ${fmtMoney(monto)} a las ${prev.hora}` : `⚠️ Ya se le pagó ${fmtMoney(monto)} a las ${prev.hora}`;
     } else if(ocr && ocr.esProgramada){
       semaforo = 'rojo';
       resumenEstado = '⛔ ALERTA: Transferencia PROGRAMADA (no debitada)';
@@ -2112,7 +2332,7 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
       try{
         const d = new Date(fechaSolStr);
         if(!isNaN(d.getTime())){
-          fechaFormatted = d.toLocaleDateString('es-AR', {day:'2-digit', month:'2-digit'}) + ' ' + d.toLocaleTimeString('es-AR', {hour:'2-digit', minute:'2-digit'});
+          fechaFormatted = d.toLocaleDateString('es-AR', {day:'2-digit', month:'2-digit'}) + ' ' + horaDe(d.getTime());
         }
       }catch(_e){}
     }
@@ -2124,6 +2344,13 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
     const clicToggle   = 'window.nodoToggleSolBanner(' + jsArg(contenedorId) + ',' + jsArg(usuarioActual) + ')';
     const clicAprobar  = 'window.nodoAprobarSolDesdeChat(' + jsArg(solId) + ', ' + (Number(monto) || 0) + ', ' + jsArg(titular) + ')';
     const clicRechazar = 'window.nodoRechazarSolDesdeChat(' + jsArg(solId) + ')';
+    // Sin pedido (sólo el comprobante en el chat): no hay nada que rechazar, y el botón abre la operación con el
+    // jugador del chat y un selector Carga / Retiro.
+    const desdeChat = sol._desdeChat === true;
+    const botonOperar = '<button class="nodo-sol-btn-aprobar" type="button" onclick="window.nodoOperarDesdeChat(this)"'
+      + ' data-u="' + esc(usuarioActual) + '" data-m="' + esc(String(Math.round(Number(monto) || 0))) + '">💳 Cargar o retirar</button>';
+    const tituloCompacto = desdeChat ? '📎 Comprobante en el chat · sin pedido' : ((tipo === 'RETIRO' ? '⬇️ Retiro' : '💳 Carga') + ' #' + esc(solId));
+    const tituloDesplegado = desdeChat ? '📎 COMPROBANTE EN EL CHAT · SIN PEDIDO' : ((tipo === 'RETIRO' ? '⬇️ SOLICITUD RETIRO' : '💳 SOLICITUD CARGA') + ' #' + esc(solId));
     const demoBotones = sol._isDemo ? `
               <div class="nodo-dev-sol-tester">
                 <button class="mini-btn green" type="button" onclick="window.nodoDemoPreview('verde')" title="Verde: OK">🟢</button>
@@ -2135,11 +2362,19 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
     // PLEGADA: lo justo para decidir sin ocupar medio chat (Juan, 8/11: "Ver detalle" y "Ocultar detalle"
     // se veían iguales). Monto, estado y los dos botones; una alerta roja se ve igual en el estado y en
     // "Forzar". Desplegada: la tarjeta completa, con destino, titular, alertas y comprobante.
+    // La tarjeta del cartel nuevo de Aprobar (Juan, 22/12): las billeteras son los botones, como en el cartel.
+    // Con el cartel anterior elegido devuelve '' y queda la tarjeta de siempre. "▼ Detalle" abre la de abajo.
+    if(!desplegado && !desdeChat && !sol._isDemo && typeof window.nodoCartelChatHtml === 'function'){
+      let nuevo = '';
+      try{ nuevo = window.nodoCartelChatHtml(sol, usuarioActual, { foto: comprobanteUrl, ocr: ocr, toggle: clicToggle }) || ''; }
+      catch(e){ console.warn('[chat] tarjeta del cartel nuevo', e); nuevo = ''; }
+      if(nuevo){ container.innerHTML = nuevo; return; }
+    }
     if(!desplegado){
       container.innerHTML = `
       <div class="nodo-sol-pill nodo-sol-compacta" style="border:1px solid ${colorBorder}">
         <div class="nodo-sol-tag-header">
-          <span>${tipo === 'RETIRO' ? '⬇️ Retiro' : '💳 Carga'} #${esc(solId)} · ${esc(fechaFormatted)}</span>
+          <span>${tituloCompacto} · ${esc(fechaFormatted)}</span>
           <div style="display:flex;align-items:center;gap:6px" onclick="event.stopPropagation()">
             ${demoBotones}
             <button class="nodo-sol-btn-toggle" type="button" onclick="${clicToggle}">▼ Ver detalle</button>
@@ -2151,8 +2386,8 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
             <span class="nodo-sol-compacta-estado" style="color:${colorEstado}">${esc(String(resumenEstado).split(' · ')[0])}</span>
           </div>
           <div class="nodo-sol-compacta-acciones">
-            <button class="nodo-sol-btn-rechazar" type="button" title="Rechazar" onclick="${clicRechazar}">✕</button>
-            <button class="nodo-sol-btn-aprobar" type="button" onclick="${clicAprobar}" ${prev ? 'style="border-color:#ef4444;background:#b91c1c"' : ''}>${prev ? '⚠ Forzar' : '⚡ Aprobar'}</button>
+            ${desdeChat ? botonOperar : `<button class="nodo-sol-btn-rechazar" type="button" title="Rechazar" onclick="${clicRechazar}">✕</button>
+            <button class="nodo-sol-btn-aprobar" type="button" onclick="${clicAprobar}" ${prev ? 'style="border-color:#ef4444;background:#b91c1c"' : ''}>${prev ? '⚠ Forzar' : '⚡ Aprobar'}</button>`}
           </div>
         </div>
       </div>`;
@@ -2162,7 +2397,7 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
     let html = `
       <div class="nodo-sol-pill" style="border:1px solid ${colorBorder}">
         <div class="nodo-sol-tag-header">
-          <span>${tipo === 'RETIRO' ? '⬇️ SOLICITUD RETIRO' : '💳 SOLICITUD CARGA'} #${esc(solId)}</span>
+          <span>${tituloDesplegado}</span>
           <div style="display:flex;align-items:center;gap:6px" onclick="event.stopPropagation()">
             ${demoBotones}
             <button class="nodo-sol-btn-toggle" type="button" onclick="${clicToggle}">▲ Ocultar detalle</button>
@@ -2206,9 +2441,11 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
 
         ${prev ? `
           <div class="nodo-sol-alerta-roja">
-            ⛔ CUIDADO: Este usuario ya ${esCarga ? 'recibió una carga' : 'cobró un retiro'} de ${fmtMoney(prev.monto)} hoy a las ${prev.hora} (Op #${prev.opId}).
+            ⚠️ ${esCarga ? 'Ya se le acreditó' : 'Ya se le pagó'} ${fmtMoney(prev.monto)} a las ${prev.hora}${prev.hace ? ' (' + prev.hace + ')' : ''}. ${esCarga ? 'Si es la misma transferencia, es repetida.' : ''}
           </div>
-        ` : ''}
+        ` : (anteriorIgual ? `
+          <div class="nodo-sol-meta-row"><span class="val" style="font-weight:600;white-space:normal">Se le acreditó otra de ${fmtMoney(anteriorIgual.monto)} a las ${anteriorIgual.hora} (${anteriorIgual.hace}). Puede ser la misma transferencia: fijate la hora en la billetera.</span></div>
+        ` : '')}
 
         ${desplegado && comprobanteUrl ? `
           <div class="nodo-sol-panel-body">
@@ -2236,12 +2473,12 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
             ${esCarga ? (comprobanteUrl ? '📎 Comprobante adjunto' : 'Sin comprobante adjunto') : ''}
           </div>
           <div style="display:flex;gap:8px">
-            <button class="nodo-sol-btn-rechazar" type="button" onclick="${clicRechazar}">
+            ${desdeChat ? botonOperar : `<button class="nodo-sol-btn-rechazar" type="button" onclick="${clicRechazar}">
               ✕ Rechazar
             </button>
             <button class="nodo-sol-btn-aprobar" type="button" onclick="${clicAprobar}" ${prev ? 'style="border-color:#ef4444;background:#b91c1c"' : ''}>
               ${prev ? '⚠ Forzar Aprobación' : `⚡ Aprobar (${fmtMoney(monto)})`}
-            </button>
+            </button>`}
           </div>
         </div>
       </div>
@@ -2293,6 +2530,83 @@ Responde ÚNICAMENTE un JSON válido (sin markdown, sin bloques de código, sin 
       if(typeof toast === 'function') toast('Abriendo rechazo de solicitud #' + solId + '...', 'yellow');
       else alert('Abrir rechazo de solicitud #' + solId);
     }
+  };
+
+  // ── 7b. Operar desde el chat, sin pedido ────────────────────────────────────
+  // El jugador mandó el comprobante por el chat pero no armó el pedido. Se abre la misma operación manual de
+  // Inicio, con su usuario ya puesto y un selector Carga / Retiro (Juan, 16/12). El monto va siempre en
+  // positivo: lo que decide si se carga o se retira es el selector, no el signo.
+  let _opChatTipo = 'CARGA';
+  function montoEnPesos(v){
+    const s = String(v == null ? '' : v).replace(/[^\d.,]/g, '');
+    if(!s) return 0;
+    // "5.000" y "5.000,50": el punto es de miles, la coma de decimales.
+    const n = Number(s.replace(/\./g, '').replace(',', '.'));
+    return Number.isFinite(n) ? n : 0;
+  }
+  try{ window._nodoMontoEnPesos = montoEnPesos; }catch(_e){}
+  window.nodoOpChatTipo = function(tipo){
+    _opChatTipo = tipo === 'RETIRO' ? 'RETIRO' : 'CARGA';
+    const base = 'flex:1;padding:9px 10px;border-radius:9px;border:1px solid;font-weight:800;cursor:pointer;';
+    const pintar = function(id, activo, color){
+      const b = document.getElementById(id);
+      if(b) b.setAttribute('style', base + (activo ? 'background:' + color + ';color:#fff;border-color:' + color : 'background:#0d1117;color:#c9d1d9;border-color:#30363d'));
+    };
+    pintar('opChatTipoCarga', _opChatTipo === 'CARGA', '#12b76a');
+    pintar('opChatTipoRetiro', _opChatTipo === 'RETIRO', '#dc2626');
+    const btn = document.getElementById('modalSaveBtn');
+    if(btn) btn.textContent = _opChatTipo === 'CARGA' ? 'Cargar' : 'Retirar';
+  };
+  window.nodoOperarDesdeChat = function(el){
+    const usuario = String((el && el.getAttribute('data-u')) || '').trim();
+    const monto = Number((el && el.getAttribute('data-m')) || 0) || 0;
+    if(typeof abrirModal !== 'function' || typeof ejecutarOperacionManual !== 'function'){
+      if(typeof toast === 'function') toast('No se pudo abrir la operación. Usá la operación manual de Inicio.', 'red');
+      return;
+    }
+    _opChatTipo = 'CARGA';
+    const sel = document.getElementById('manualBilletera');
+    const billeteras = sel && sel.options && sel.options.length
+      ? '<label style="color:#c0cad8;font-size:12px;font-weight:700">BILLETERA</label>'
+        + '<select id="opChatBilletera" style="margin-bottom:8px">' + sel.innerHTML + '</select>'
+      : '';
+    abrirModal('💳 Operar desde el chat',
+      '<div style="color:#c0cad8;font-size:12px;margin-bottom:10px">El jugador mandó el comprobante sin armar el pedido. Revisá el monto en la foto y elegí qué hacer.</div>'
+      + '<div style="display:flex;gap:8px;margin-bottom:10px">'
+      +   '<button type="button" id="opChatTipoCarga" onclick="nodoOpChatTipo(\x27CARGA\x27)">💳 Carga</button>'
+      +   '<button type="button" id="opChatTipoRetiro" onclick="nodoOpChatTipo(\x27RETIRO\x27)">🏧 Retiro</button>'
+      + '</div>'
+      + '<label style="color:#c0cad8;font-size:12px;font-weight:700">USUARIO</label>'
+      + '<input id="opChatUsuario" type="text" autocomplete="off" value="' + esc(usuario) + '" style="margin-bottom:8px">'
+      + '<label style="color:#c0cad8;font-size:12px;font-weight:700">MONTO</label>'
+      + '<input id="opChatMonto" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej: 5000" value="' + (monto > 0 ? esc(String(monto)) : '') + '" style="margin-bottom:8px">'
+      + billeteras
+      + '<div id="opChatRes" style="min-height:16px"></div>',
+      async function(){
+        const u = String((document.getElementById('opChatUsuario') || {}).value || '').trim();
+        const m = montoEnPesos((document.getElementById('opChatMonto') || {}).value);
+        const res = document.getElementById('opChatRes');
+        const decir = function(t){ if(res) res.innerHTML = '<span style="color:var(--red);font-size:12px">' + esc(t) + '</span>'; };
+        if(!u){ decir('Falta el usuario.'); return; }
+        if(!(m > 0)){ decir('Escribí el monto sin signo: el selector dice si es carga o retiro.'); return; }
+        const mu = document.getElementById('manualUsuario'), mm = document.getElementById('manualMonto');
+        if(!mu || !mm){ decir('No encontré la operación manual de Inicio.'); return; }
+        mu.value = u;
+        mm.value = (_opChatTipo === 'RETIRO' ? '-' : '') + String(m);
+        const elegida = document.getElementById('opChatBilletera'), mb = document.getElementById('manualBilletera');
+        if(elegida && mb && elegida.value) mb.value = elegida.value;
+        try{ cerrarModal(); }catch(_e){}
+        await ejecutarOperacionManual();
+      }, 'Cargar');
+    setTimeout(function(){
+      try{
+        window.nodoOpChatTipo('CARGA');
+        const elegida = document.getElementById('opChatBilletera');
+        if(elegida && sel) elegida.value = sel.value;
+        const campo = document.getElementById(usuario ? 'opChatMonto' : 'opChatUsuario');
+        if(campo) campo.focus();
+      }catch(_e){}
+    }, 30);
   };
 
   // ── 8. Hook al abrir o cambiar de chat ───────────────────────────────────────

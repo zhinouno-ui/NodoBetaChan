@@ -71,7 +71,11 @@ const api = {};
             <div style="font-size:17px;font-weight:900">Aprobar portal</div>
             <div id="portalJobSub" class="small" style="color:#94a3b8;margin-top:3px"></div>
           </div>
-          <button class="mini-btn" style="background:#374151;padding:7px 10px" type="button" onclick="cerrarPortalJobModal()">Cerrar</button>
+          <div style="display:flex;gap:6px;align-items:center">
+            <!-- El cartel nuevo de Aprobar (cartel-aprobar.js). La elección queda en esta PC. -->
+            <button class="mini-btn" style="background:transparent;border:1px solid #3b4654;padding:7px 10px" type="button" onclick="if(window.nodoCartelVista) nodoCartelVista('nuevo')" title="El cartel nuevo de Aprobar: cada billetera es el botón">✨ Probar el nuevo</button>
+            <button class="mini-btn" style="background:#374151;padding:7px 10px" type="button" onclick="cerrarPortalJobModal()">Cerrar</button>
+          </div>
         </div>
         <!-- Sólo esta parte scrollea: es la que crece sola cuando llegan el vínculo, el bono y
              las alertas. Lo de abajo (monto, billetera, botones) queda fijo. -->
@@ -81,6 +85,7 @@ const api = {};
           <div style="color:#64748b;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;margin-bottom:7px">Lo que declaró el usuario</div>
           <div id="portalJobRef" style="display:grid;grid-template-columns:1fr 1fr;gap:5px 14px;color:#cbd5e1"></div>
           <div id="portalJobPromo" style="margin-top:8px"></div>
+          <div id="portalJobCobro" style="margin-top:6px"></div>
           <div id="portalJobAlertas" style="margin-top:6px"></div>
           <div id="portalJobFichas" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #243049;font-size:13px"></div>
         </div>
@@ -162,6 +167,94 @@ const api = {};
       }
     }catch(_e){}
   };
+  // ── El bono de primer ingreso ──────────────────────────────────────────────────────────────
+  // Una sola pregunta por jugador, para los dos carteles, "Aprobar" y la cola (Juan, 26/12: "hasta 2 min en revisar
+  // todo antes de permitir aceptar una carga"). Medido en P4: de 347 jugadores que cargaron en un día, 344 ya lo habían
+  // cobrado, y se preguntaba en cada cartel con el botón apagado hasta que el servidor contestara. El que ya lo cobró
+  // no vuelve a ser "primer ingreso", así que se anota en la PC; y si la oficina no tiene la promo no se pregunta por
+  // cada uno. Contesta { estado:'si', pct, max, … }, { estado:'no' } o { estado:'sin' } si no se pudo saber.
+  const BONO_YA = 'nodo_bono_ya_v1', DIA_MS = 86400000, BONO_YA_DIAS = 3;
+  const PROMO_VIVA_MS = 3 * 60000, SIN_PROMO_MS = 10 * 60000;
+  const _promos = new Map();            // usuario → { p: la pregunta, dato, en }
+  let _sinPromo = { pc:'', hasta:0 };
+  let _bonoYa = null;                   // usuario → día en que se supo
+  let _promoTanda = null;
+  function _claveUsuario(u){ return String(u||'').trim().toLowerCase(); }
+  function _oficina(){ return String(deps.pcOperativa||deps.window.pcOperativa||'').trim().toUpperCase(); }
+  function _bonoYaLeer(){
+    if(_bonoYa) return _bonoYa;
+    let m = null;
+    try{ m = JSON.parse(deps.window.localStorage.getItem(BONO_YA) || '{}'); }catch(_e){ m = null; }
+    _bonoYa = (m && typeof m === 'object' && !Array.isArray(m)) ? m : {};
+    const desde = Math.floor(Date.now() / DIA_MS) - BONO_YA_DIAS;
+    Object.keys(_bonoYa).forEach(function(k){ if(!(Number(_bonoYa[k]) > desde)) delete _bonoYa[k]; });
+    return _bonoYa;
+  }
+  function _bonoYaGuardar(){ try{ deps.window.localStorage.setItem(BONO_YA, JSON.stringify(_bonoYa || {})); }catch(_e){} }
+  // Lo que ya se sabe, sin preguntar. null = hay que preguntar.
+  function nodoPromoSabida(usuario){
+    const u = _claveUsuario(usuario);
+    if(!u) return { estado:'no' };
+    const c = _promos.get(u);
+    if(c && c.dato && Date.now() - c.en < PROMO_VIVA_MS) return c.dato;
+    if(_sinPromo.pc === _oficina() && Date.now() < _sinPromo.hasta) return { estado:'no' };
+    if(_bonoYaLeer()[u]) return { estado:'no', ya:true };
+    return null;
+  }
+  function nodoPromoDe(usuario, forzar){
+    const u = _claveUsuario(usuario);
+    const sabida = forzar ? null : nodoPromoSabida(u);
+    if(sabida) return Promise.resolve(sabida);
+    if(!u) return Promise.resolve({ estado:'no' });
+    const c = _promos.get(u);
+    if(!forzar && c && !c.dato) return c.p;          // ya se está preguntando
+    const fila = { p:null, dato:null, en:0 };
+    fila.p = (async function(){
+      let dato = { estado:'sin' };
+      const pc = _oficina();
+      try{
+        const r = await deps.supabaseClient.rpc('panel_promo_primer_ingreso',{p_secret:deps.window.PANEL_DATA_SECRET,p_pc_codigo:(deps.pcOperativa||deps.window.pcOperativa||''),p_usuario:String(usuario).trim()});
+        if(r && r.error) throw r.error;
+        const d = typeof (r && r.data) === 'string' ? JSON.parse(r.data) : (r && r.data);
+        if(!d || typeof d !== 'object') throw new Error('el servidor no contestó si le toca');
+        if(d.primer_ingreso === false){ dato = { estado:'no', ya:true }; _bonoYaLeer()[u] = Math.floor(Date.now() / DIA_MS); _bonoYaGuardar(); }
+        else if(!d.promo_activa){ dato = { estado:'no' }; _sinPromo = { pc:pc, hasta:Date.now() + SIN_PROMO_MS }; }
+        else if(!(Number(d.bono_pct) > 0)) dato = { estado:'no' };
+        else dato = { estado:'si', pct:Number(d.bono_pct)||0, max:Number(d.bono_max)||0,
+          billeteraId:String(d.promo_billetera_id||''), billeteraNombre:String(d.promo_billetera_nombre||''),
+          // La cuenta donde cobra ya recibió el bono con otro usuario: lo decide el operador, no sale solo.
+          compartida:!!d.cuenta_compartida, otros:Number(d.otros_con_bono)||0, otrosUsuarios:String(d.otros_usuarios||''),
+          push:!!d.push, app:!!d.app };
+      }catch(e){ console.warn('[promo]', e); }
+      fila.dato = dato; fila.en = Date.now();
+      if(dato.estado === 'sin' && _promos.get(u) === fila) _promos.delete(u);   // la próxima vez se vuelve a preguntar
+      return dato;
+    })();
+    _promos.set(u, fila);
+    return fila.p;
+  }
+  // Se acreditó el bono: ya no le toca. Se revirtió: puede volver a tocarle.
+  function nodoBonoDado(usuario){ const u = _claveUsuario(usuario); if(!u) return; _promos.delete(u); _bonoYaLeer()[u] = Math.floor(Date.now() / DIA_MS); _bonoYaGuardar(); }
+  function nodoBonoOlvidar(usuario){ const u = _claveUsuario(usuario); if(!u) return; _promos.delete(u); delete _bonoYaLeer()[u]; _bonoYaGuardar(); }
+  // Entró una carga: se pregunta en segundo plano, de a uno, y al abrir el cartel ya se sabe.
+  function nodoPromoAlLlegar(solicitudes){
+    if(_promoTanda || !Array.isArray(solicitudes)) return;
+    const faltan = new Set();
+    solicitudes.forEach(function(s){
+      if(String(s.TIPO||s.TIPO_SOLICITUD||'').toUpperCase() !== 'CARGA') return;
+      if(deps.window._estadoYaCerrado && deps.window._estadoYaCerrado(s.ESTADO)) return;
+      const u = _claveUsuario(s.USUARIO);
+      if(u && !nodoPromoSabida(u)) faltan.add(u);
+    });
+    if(!faltan.size) return;
+    _promoTanda = (async function(){
+      for(const u of Array.from(faltan).slice(0, 40)){
+        if((await nodoPromoDe(u)).estado === 'sin') break;      // el servidor no contesta: se prueba en la próxima vuelta
+      }
+    })().catch(function(){}).then(function(){ _promoTanda = null; });
+  }
+  try{ Object.assign(deps.window, { nodoPromoSabida, nodoPromoDe, nodoBonoDado, nodoBonoOlvidar, nodoPromoAlLlegar }); }catch(_e){}
+
   async function portalRenderPromo(usuario, tipo){
     const el = deps.document.getElementById('portalJobPromo');
     if(!el) return;
@@ -171,10 +264,12 @@ const api = {};
     if(String(tipo||'CARGA').toUpperCase() !== 'CARGA') return;
     const u = String(usuario||'').trim();
     if(!u) return;
+    el.dataset.de = _claveUsuario(u);
     try{
-      const r = await deps.supabaseClient.rpc('panel_promo_primer_ingreso',{p_secret:deps.window.PANEL_DATA_SECRET,p_pc_codigo:(deps.pcOperativa||deps.window.pcOperativa||''),p_usuario:u});
-      const d = (r && r.data) || {};
-      if(!d.primer_ingreso || !d.promo_activa || !(Number(d.bono_pct)>0)) return; // no aplica
+      const p = await nodoPromoDe(u);
+      if(p.estado !== 'si' || el.dataset.de !== _claveUsuario(u)) return; // no aplica, o ya se abrió el cartel de otro
+      const d = { bono_pct:p.pct, bono_max:p.max, promo_billetera_id:p.billeteraId, promo_billetera_nombre:p.billeteraNombre,
+        push:p.push, app:p.app, cuenta_compartida:p.compartida, otros_con_bono:p.otros, otros_usuarios:p.otrosUsuarios };
       el.dataset.bonoPct=String(d.bono_pct);
       // TOPE del bono (lo fija la RPC, hoy $50.000). Sin esto una carga de $520.000
       // regalaba $260.000: el bono se calculaba como % puro, sin techo.
@@ -281,6 +376,7 @@ const api = {};
     // Info del retiro más clara (importado del nodo del colega): en RETIRO, titular GRANDE + CBU
     // del que solicita con botón de copiar; en carga se mantiene compacto.
     const _esRetiroJob = tipo==='RETIRO';
+    const _hayCelulares = !!(deps.window.ctrlElectron && deps.window.ctrlElectron.celularesAbrirEn && typeof deps.window.nodoAbrirBilleteraDeModal === 'function');
     const _cbuJob = _esRetiroJob ? String(s.CBU||s.CVU||s.CBU_ALIAS||s.RETIRO_ALIAS_CBU||s.ALIAS_CBU||(_destino!=='—'?_destino:'')||'').trim() : '';
     // Badge de tipo (prioriza la vista): verde CARGA ⬆️ · naranja RETIRO ⬇️ + monto declarado.
     const _tipoBadge = _esRetiroJob
@@ -293,11 +389,18 @@ const api = {};
       if(_cbuJob){
         _refHtml += '<div style="grid-column:1/-1"><button type="button" onclick="portalCopiarCbu(this)" data-valor="'+deps.esc(_cbuJob)+'" title="Tocá para copiar" style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;cursor:pointer;background:#0d1117;border:1px solid rgba(251,146,60,.5);border-radius:9px;padding:8px 11px;color:#e6edf3;margin-top:6px"><span style="min-width:0;flex:1"><span style="display:block;font-size:10px;font-weight:800;text-transform:uppercase;color:#8b949e">CBU / Alias del que retira · tocá para copiar</span><span style="display:block;font-family:ui-monospace,monospace;font-size:15px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+deps.esc(_cbuJob)+'</span></span><span class="pcopy-ico" style="font-size:15px">📋</span></button></div>';
       }
+      // Pagar desde el celular de la billetera (Juan, 21/12): copia el alias/CBU y abre la billetera elegida en
+      // "Billetera destino" en su celular (renderer/core/celulares.js). Sólo en NODO de escritorio.
+      if(_hayCelulares){
+        _refHtml += '<div style="grid-column:1/-1;margin-top:6px"><button type="button" class="mini-btn" data-para="retiro" data-valor="'+deps.esc(_cbuJob)+'" onclick="nodoAbrirBilleteraDeModal(this)" oncontextmenu="event.preventDefault();nodoAbrirBilleteraDeModal(this,true)" title="Copia el alias/CBU y abre en su celular la billetera de abajo (Billetera destino) · clic derecho: elegir otro celular" style="width:100%;background:#10283f;border:1px solid #3b9eff;color:#dbeeff;font-weight:800">📱 Abrir billetera y copiar el alias</button></div>';
+      }
     } else {
       // CARGA prolijo: titular (quien transfiere) prominente + destino declarado (billetera que usó).
       _refHtml += '<div style="grid-column:1/-1"><span style="color:#64748b;font-size:11px;text-transform:uppercase;font-weight:800">Titular que transfiere</span>'
         + '<div style="font-size:17px;font-weight:900;color:#fff;line-height:1.15">'+deps.esc(_titular)+'</div></div>'
         + ((_destino&&_destino!=='—') ? '<div style="grid-column:1/-1;margin-top:3px"><span style="color:#64748b">Destino declarado:</span> <b style="color:#e6edf3">'+deps.esc(_destino)+'</b></div>' : '')
+        // Ver en el celular de la billetera si entró la plata (Juan, 21/12).
+        + (_hayCelulares ? '<div style="grid-column:1/-1;margin-top:6px"><button type="button" class="mini-btn" data-para="carga" onclick="nodoAbrirBilleteraDeModal(this)" oncontextmenu="event.preventDefault();nodoAbrirBilleteraDeModal(this,true)" title="Abre en su celular la billetera de abajo (Billetera destino) para ver si entró la plata · clic derecho: elegir otro celular" style="width:100%;background:#10283f;border:1px solid #3b9eff;color:#dbeeff;font-weight:800">📱 Ver en la billetera si entró</button></div>' : '')
         // El jugador no refrescó el portal: transfirió a la billetera que estaba antes.
         // Va acá arriba y en ámbar porque es el dato que cambia la decisión.
         + (function(){
@@ -314,20 +417,49 @@ const api = {};
     }
     deps.document.getElementById('portalJobRef').innerHTML = _refHtml;
     // Avisos de bono sin liberar / CBU compartido (solo en RETIRO). Informan, no bloquean.
+    // Cuenta de cobro (Juan, 17/12): va en el lugar del aviso viejo de CBU compartido y lo reemplaza cuando el
+    // servidor contesta. Si hay algo que decidir, Aprobar espera la respuesta (renderer/portal/cobro-cruce.js).
     try{
-      const _alEl = deps.document.getElementById('portalJobAlertas');
-      if(_alEl) _alEl.innerHTML = (_esRetiroJob && deps.window._alertaRetiroHtml)
-        ? (deps.window._alertaRetiroHtml(id, {monto: Math.abs(monto||0), expandido:true}) || '')
-        : '';
+      let _cobroOk = false;
+      const _pintarAlertas = function(){
+        try{
+          const el2 = deps.document.getElementById('portalJobAlertas');
+          const m2 = deps.document.getElementById('portalJobModal');
+          if(!el2 || (m2 && String(m2.dataset.solicitudId||'') !== String(id))) return;
+          el2.innerHTML = (_esRetiroJob && deps.window._alertaRetiroHtml)
+            ? (deps.window._alertaRetiroHtml(id, {monto: Math.abs(monto||0), expandido:true, sinCbu:_cobroOk}) || '')
+            : '';
+        }catch(_e){}
+      };
+      _pintarAlertas();
       // Acá es donde el dato importa: pedimos una lectura fresca y repintamos cuando llega.
       // En la lista el refresco es cada 5 min; en el modal, al abrirlo.
       if(_esRetiroJob && deps.window.cargarAlertasRetiro){
-        deps.window.cargarAlertasRetiro(true).then(function(){
-          try{
-            const el2 = deps.document.getElementById('portalJobAlertas');
-            if(el2) el2.innerHTML = deps.window._alertaRetiroHtml(id, {monto: Math.abs(monto||0), expandido:true}) || '';
-          }catch(_e){}
-        }).catch(function(){});
+        deps.window.cargarAlertasRetiro(true).then(_pintarAlertas).catch(function(){});
+      }
+      const _cobroEl = deps.document.getElementById('portalJobCobro');
+      if(_cobroEl) _cobroEl.innerHTML = '';
+      if(_esRetiroJob && _cobroEl && typeof deps.window.nodoCobroBloque === 'function'){
+        deps.window.nodoCobroBloque(_cobroEl, {
+          id, usuario: s.USUARIO || '', destino: s.DESTINO || s.BILLETERA_NOMBRE || '',
+          cbu: s.CBU || s.CVU || s.CBU_ALIAS || s.RETIRO_ALIAS_CBU || s.ALIAS_CBU || '',
+          titular: s.TITULAR || s.NOMBRE_COMPLETO || '', monto: Math.abs(monto||0)
+        }, function(est){
+          const m3 = deps.document.getElementById('portalJobModal');
+          if(m3 && String(m3.dataset.solicitudId||'') !== String(id)) return;
+          if(est.cerrar){
+            try{ deps.cerrarPortalJobModal(); }catch(_e){}
+            try{ if(deps.window.cargarSolicitudesPortal) deps.window.cargarSolicitudesPortal(true); }catch(_e){}
+            return;
+          }
+          if(est.conDatos && !_cobroOk){ _cobroOk = true; _pintarAlertas(); }
+          const b3 = deps.document.getElementById('portalJobEnviarBtn');
+          if(b3 && !est.cargando){
+            b3.disabled = !est.listo;
+            b3.style.opacity = est.listo ? '' : '.5';
+            b3.textContent = est.listo ? 'Aprobar' : 'Aprobar · respondé arriba';
+          }
+        });
       }
     }catch(_e){}
     el.dataset.montoDeclarado = String(Math.abs(monto || 0));
@@ -348,10 +480,12 @@ const api = {};
     deps.setTimeout(()=>{ const inp = deps.document.getElementById('portalJobMontoAprobado'); if(inp){ inp.focus(); inp.select(); } }, 80);
   };
   // Desde el modal de aprobar un RETIRO → ir al pago parcial (mismo id). Unifica el flujo.
-  api.portalJobIrParcial = function(){
+  api.portalJobIrParcial = async function(){
     const modal=deps.document.getElementById('portalJobModal');
     const id=Number(modal?.dataset?.solicitudId||0);
     if(!id) return;
+    const _cobroSt = (typeof deps.window.nodoCobroEsperar === 'function') ? await deps.window.nodoCobroEsperar(id) : null;
+    if(_cobroSt && !_cobroSt.listo){ deps.toast('Primero respondé arriba lo de la cuenta de cobro.', 'yellow'); return; }
     try{ deps.cerrarPortalJobModal(); }catch(_e){}
     try{ if(deps.window.cerrarExpedienteSolicitud) deps.window.cerrarExpedienteSolicitud(); }catch(_e){}
     if(typeof deps.v154pRegistrarParcial==="function") deps.v154pRegistrarParcial(id);
@@ -377,16 +511,24 @@ const api = {};
     const _bonoMax = Number((_promoEl && _promoEl.dataset.bonoMax) || 0);
     const bonoAplicar = !!(_bonoChk && _bonoChk.checked && _bonoPct>0 && tipo==='CARGA');
     const promoBilleteraId = (_promoEl && _promoEl.dataset.promoBilleteraId) || '';
+    // Confirmó antes de que el servidor contestara: lo resuelve la cola (antes el bono se perdía sin avisar).
+    const promoPendiente = (tipo==='CARGA' && !(_bonoPct>0) && !nodoPromoSabida(usuario)) ? nodoPromoDe(usuario) : null;
     if(!usuario) return deps.toast('Falta usuario', 'red');
     if(!montoAprobado || montoAprobado <= 0) return deps.toast('Monto aprobado inválido', 'red');
     if(!bilId) return deps.toast('Seleccioná una billetera', 'red');
+    let _cobroSt = null;
+    if(tipo === 'RETIRO' && typeof deps.window.nodoCobroEsperar === 'function'){
+      _cobroSt = await deps.window.nodoCobroEsperar(id);
+      if(_cobroSt && !_cobroSt.listo){ deps.toast('Primero respondé arriba lo de la cuenta de cobro.', 'yellow'); return; }
+    }
     const modalEl = deps.document.getElementById('portalJobModal');
     if(modalEl) modalEl.style.display = 'none';
     try{ if(deps.window.cerrarExpedienteSolicitud) deps.window.cerrarExpedienteSolicitud(); }catch(_e){}
     deps.toast('Portal: operación enviada. Podés seguir usando el panel.', 'blue');
     // No dejamos el modal bloqueando la pantalla: el flujo continúa en segundo plano
     // y al terminar actualiza Solicitudes/Historial como LANDING.
-    deps.ejecutarSolicitudPortalSimple({id, solicitud:s, usuario, tipo, montoAprobado, bilId, titular, destino, cbu, obs, bonoAplicar, bonoPct:_bonoPct, bonoMax:_bonoMax, promoBilleteraId})
+    deps.ejecutarSolicitudPortalSimple({id, solicitud:s, usuario, tipo, montoAprobado, bilId, titular, destino, cbu, obs, bonoAplicar, bonoPct:_bonoPct, bonoMax:_bonoMax, promoBilleteraId, promoPendiente,
+      cobroRevisado: !!_cobroSt, notaCobro: (_cobroSt && _cobroSt.nota) || undefined})
       .catch(function(e){ console.error('portal job error:', e); deps.toast('Portal con error: '+(e.message||''), 'red'); });
   };
 
@@ -417,27 +559,6 @@ const api = {};
     return deps.window.abrirModalPortalSolicitud(id);
   };
 
-  // El bono de primer ingreso de este usuario, sin dibujar nada: lo mismo que lee el cartel
-  // (portalRenderPromo) pero como dato. Devuelve null si no le toca ninguno.
-  async function portalPromoDe(usuario){
-    const u = String(usuario||'').trim();
-    if(!u) return null;
-    try{
-      const r = await deps.supabaseClient.rpc('panel_promo_primer_ingreso',{p_secret:deps.window.PANEL_DATA_SECRET,p_pc_codigo:(deps.pcOperativa||deps.window.pcOperativa||''),p_usuario:u});
-      const d = (r && r.data) || {};
-      if(!d.primer_ingreso || !d.promo_activa || !(Number(d.bono_pct)>0)) return null;
-      return {
-        pct: Number(d.bono_pct)||0,
-        max: Number(d.bono_max)||0,
-        billeteraId: String(d.promo_billetera_id||''),
-        // La cuenta donde cobra ya recibió el bono con otro usuario: el cartel deja el tilde
-        // APAGADO para que sea una decisión y no el default.
-        compartida: !!d.cuenta_compartida,
-        otros: Number(d.otros_con_bono)||0
-      };
-    }catch(e){ console.warn('[promo]', e); return null; }
-  }
-
   // APROBAR DE UNA. El operador ya miró el expediente: acá no se le pide nada más. Se usa lo que el
   // propio cartel proponía de entrada —el monto declarado, la billetera donde entró la plata y el
   // bono si le toca— y se encola igual que cuando se confirmaba desde el cartel (misma cola, que
@@ -455,7 +576,9 @@ const api = {};
       if(_irAParcialSiCorresponde(nid)) return;
       const s = portalSolicitudById(nid);
       if(!s) return deps.alert('Solicitud no encontrada');
-      try{ await deps.cargarBilleteras(false); }catch(_e){}
+      // Con las billeteras ya en pantalla no se espera a la red para aceptar (26/12): se refrescan aparte.
+      if(!(deps.billeteras||[]).length){ try{ await deps.cargarBilleteras(false); }catch(_e){} }
+      else Promise.resolve().then(function(){ return deps.cargarBilleteras(false); }).catch(function(){});
 
       const usuario = s.USUARIO || '';
       const tipo = String(s.TIPO || s.TIPO_SOLICITUD || 'CARGA').toUpperCase();
@@ -467,15 +590,27 @@ const api = {};
         return deps.window.abrirModalPortalSolicitud(nid);
       }
 
-      let promo = null;
+      let promo = null, promoPendiente = null;
       if(tipo === 'CARGA'){
-        promo = await portalPromoDe(usuario);
+        // Casi siempre ya se sabe (se preguntó al llegar). Si no, un instante y se acepta igual: lo resuelve la cola.
+        const p = nodoPromoDe(usuario);
+        const r = await Promise.race([p, new Promise(function(listo){ deps.setTimeout(function(){ listo(null); }, 400); })]);
+        if(!r) promoPendiente = p;
+        else if(r.estado === 'si') promo = r;
         if(promo && promo.compartida){
           try{ deps.toast('Hay que decidir el bono: esa cuenta ya cobró el bono con '+promo.otros+' usuario'+(promo.otros===1?'':'s')+' más.', 'yellow'); }catch(_e){}
           return deps.window.abrirModalPortalSolicitud(nid);
         }
       }
 
+      if(tipo === 'RETIRO' && typeof deps.window.nodoCobroCruce === 'function' && typeof deps.window.nodoCobroHayQueRevisar === 'function'){
+        const _cr = await deps.window.nodoCobroCruce(usuario, s.DESTINO || s.BILLETERA_NOMBRE || '',
+          s.CBU || s.CVU || s.CBU_ALIAS || s.RETIRO_ALIAS_CBU || s.ALIAS_CBU || '', s.TITULAR || s.NOMBRE_COMPLETO || '');
+        if(deps.window.nodoCobroHayQueRevisar(_cr)){
+          try{ deps.toast('Revisá la cuenta de cobro antes de pagar.', 'yellow'); }catch(_e){}
+          return deps.window.abrirModalPortalSolicitud(nid);
+        }
+      }
       try{ if(deps.window.cerrarExpedienteSolicitud) deps.window.cerrarExpedienteSolicitud(); }catch(_e){}
       return Promise.resolve(deps.ejecutarSolicitudPortalSimple({
         id: nid, solicitud: s, usuario, tipo, montoAprobado,
@@ -485,7 +620,7 @@ const api = {};
         cbu: s.CBU || s.CVU || s.CBU_ALIAS || '',
         obs: '',
         bonoAplicar: !!promo, bonoPct: promo ? promo.pct : 0, bonoMax: promo ? promo.max : 0,
-        promoBilleteraId: promo ? promo.billeteraId : ''
+        promoBilleteraId: promo ? promo.billeteraId : '', promoPendiente
       })).catch(function(e){ console.error('portal job error:', e); deps.toast('Portal con error: '+(e.message||''), 'red'); });
     } finally {
       // Se suelta recién cuando el clic ya hizo su efecto (encolado, o cartel abierto): así dos
@@ -520,6 +655,7 @@ const api = {};
             <button class="expediente-close-btn" type="button" onclick="cerrarExpedienteSolicitud()" title="Cerrar (Esc)">✕</button>
           </div>
         </div>
+        <div id="expedienteVe" class="ver-jugador solo-avisos"></div>
         <div id="expedienteBody" class="expediente-body"></div>
         <div id="expedienteFooter" class="expediente-footer"></div>
       </div>
@@ -780,6 +916,12 @@ const api = {};
       };
     }
 
+    // El encabezado se quedaba en "Expediente #0 · Cargando detalles…" para siempre.
+    try{
+      const _poner = (idEl, txt) => { const x = deps.document.getElementById(idEl); if(x) x.textContent = txt; };
+      _poner('expedienteTitulo', 'Detalle de la operación'); _poner('expedienteSubtitulo', usuario || ''); _poner('expedienteEstadoBadge', estado || '-');
+    }catch(_e){}
+    try{ deps.document.getElementById('expedienteVe')?.setAttribute('data-usuario', String(usuario || '')); }catch(_e){}
     _expedienteActualData = {
       solicitudId: (s.solicitud_id || s.SOLICITUD_ID || s.ID || null),
       id, tipo, usuario, titular, destino, montoDeclarado: montoDecl, montoReal, estado,

@@ -233,20 +233,71 @@ async function compartir(ruta, serial, remoto) {
   return { uri };
 }
 
-// Abre WhatsApp en el celular con am start (≈0,2 s; monkey tardaba ≈2,5 s). Primero el común y, si no
-// está, el Business. Devuelve cuál abrió.
-async function abrirWhatsapp(ruta, serial) {
-  const cmd = 'for p in com.whatsapp com.whatsapp.w4b; do '
+// Aplicaciones que se pueden abrir en un celular desde NODO (Juan, 21/12: "si el botón de wsp debe ir a wsp…
+// para qué necesitamos que el celular abra MP"). WhatsApp para las líneas; las billeteras para pagar retiros,
+// mirar a nombre de quién está una cuenta y ver si entró una carga. `exactos` va primero; `buscar` encuentra el
+// paquete instalado por una parte de su nombre (no hace falta saber el nombre exacto de cada app).
+const APPS = {
+  whatsapp: { nombre: 'WhatsApp', exactos: ['com.whatsapp', 'com.whatsapp.w4b'] },
+  mercadopago: { nombre: 'Mercado Pago', exactos: ['com.mercadopago.wallet'], buscar: 'mercadopago' },
+  uala: { nombre: 'Ualá', exactos: ['ar.com.bancar.uala'], buscar: 'uala' },
+  brubank: { nombre: 'Brubank', buscar: 'brubank' },
+  naranjax: { nombre: 'Naranja X', buscar: 'naranja' },
+  prex: { nombre: 'Prex', buscar: 'prex' },
+  lemon: { nombre: 'Lemon', buscar: 'lemoncash|lemon\\.' },
+  personalpay: { nombre: 'Personal Pay', buscar: 'personalpay|personal\\.pay' },
+  cuentadni: { nombre: 'Cuenta DNI', buscar: 'cuentadni' },
+};
+// "billetera": la primera billetera instalada, en este orden.
+const BILLETERAS = ['mercadopago', 'uala', 'brubank', 'naranjax', 'prex', 'lemon', 'personalpay', 'cuentadni'];
+
+// Comando de shell que abre la app y escribe el paquete que abrió. Todo sale de APPS: nada de lo que manda
+// el operador entra en el comando.
+function comandoAbrir(clave) {
+  const claves = clave === 'billetera' ? BILLETERAS : [clave];
+  const exactos = [], buscar = [];
+  for (const k of claves) {
+    const a = APPS[k];
+    if (!a) continue;
+    exactos.push(...(a.exactos || []));
+    if (a.buscar) buscar.push(a.buscar);
+  }
+  if (!exactos.length && !buscar.length) return '';
+  const lista = buscar.length
+    ? `$(echo ${exactos.join(' ')}; pm list packages 2>/dev/null | sed 's/^package://' | grep -i -E '${buscar.join('|')}')`
+    : exactos.join(' ');
+  return `for p in ${lista}; do `
     + 'a=$(cmd package resolve-activity --brief -c android.intent.category.LAUNCHER $p 2>/dev/null | tail -n 1); '
     + 'case "$a" in */*) am start -n "$a" >/dev/null 2>&1 && echo "$p" && exit 0;; esac; done; exit 1';
+}
+
+function appDePaquete(paquete) {
+  for (const [k, a] of Object.entries(APPS)) {
+    if ((a.exactos || []).includes(paquete)) return k;
+    if (a.buscar && new RegExp(a.buscar, 'i').test(paquete)) return k;
+  }
+  return '';
+}
+
+// Abre la app en el celular con am start (≈0,2 s; monkey tardaba ≈2,5 s). Devuelve el paquete que abrió.
+async function abrirApp(ruta, serial, clave) {
+  const cmd = comandoAbrir(clave);
+  if (!cmd) throw new Error('Esa aplicación no se puede abrir desde acá');
   const r = await shell(ruta, serial, cmd, 20000);
   const paquete = r.salida.trim().split(/\s+/).pop() || '';
-  if (!r.ok || !/^com\.whatsapp(\.w4b)?$/.test(paquete)) throw new Error('Este celular no tiene WhatsApp');
-  return paquete;
+  if (!r.ok || !/^[A-Za-z0-9_.]+$/.test(paquete) || !paquete.includes('.')) {
+    throw new Error(clave === 'billetera' ? 'Este celular no tiene ninguna billetera instalada' : `Este celular no tiene ${APPS[clave].nombre}`);
+  }
+  const k = appDePaquete(paquete);
+  return { paquete, app: k, nombre: (APPS[k] && APPS[k].nombre) || paquete };
+}
+
+async function abrirWhatsapp(ruta, serial) {
+  return (await abrirApp(ruta, serial, 'whatsapp')).paquete;
 }
 
 module.exports = {
-  abrirWhatsapp,
+  APPS, comandoAbrir, abrirApp, abrirWhatsapp,
   encontrar, olvidar, dispositivos, enviar, vaciar, reverse, abrirUrl, ejecutar,
   rutaSegura, listar, info, bajar, subirA, borrar, crearCarpeta, compartir,
 };

@@ -8,6 +8,12 @@
   const enc = encodeURIComponent;
   // Servida adentro de NODO Celulares, todo va bajo /estados/ (el portero con clave la reenvía).
   const BASE = /^\/estados(\/|$)/.test(location.pathname) ? '/estados' : '';
+  // Adentro de NODO operativo, con los celulares del enlace de siempre (telefonos.js): la primera pestaña son ellos con
+  // los flyers del turno, y no hay nada de ADB ni de vincular dispositivos.
+  const EN_NODO = !!(window.nodoCelulares && window.vistaTelefonos);
+  const INICIO = EN_NODO ? 'telefonos' : 'hoy';
+  let V = null;
+  if (EN_NODO) document.documentElement.dataset.theme = 'dark'; // como el resto de NODO
   const pad = n => String(n).padStart(2, '0');
   const espera = ms => new Promise(r => setTimeout(r, ms));
   const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
@@ -84,8 +90,8 @@
 
   // ------------------------------------------------------------ estado
   const S = {
-    e: null, desfase: 0, fotos: new Map(), carpetas: new Map(),
-    vista: 'hoy', linea: leer('linea', null), carpeta: null,
+    e: null, desfase: 0, fotos: new Map(), carpetas: new Map(), lineas: [],
+    vista: INICIO, linea: leer('linea', null), carpeta: null,
     seleccionando: false, sel: new Set(), semana: 0,
     adb: null, dispositivos: null, borrador: null, registro: null,
     listos: new Map(), instalarEvt: null, sinConexion: false, menuOps: [], picker: null, visor: null,
@@ -130,7 +136,7 @@
     const op = { method: datos === undefined ? 'GET' : 'POST', headers: {} };
     if (datos !== undefined) { op.headers['Content-Type'] = 'application/json'; op.body = JSON.stringify(datos); }
     let r;
-    try { r = await fetch(ruta, op); } catch { throw new Error('Sin conexión con la PC de la oficina'); }
+    try { r = await fetch(ruta, op); } catch { throw new Error(EN_NODO ? 'Los Estados se cortaron. Cerrá esta ventana y volvé a tocar Celulares' : 'Sin conexión con la PC de la oficina'); }
     let j = null;
     try { j = await r.json(); } catch { /* sin JSON */ }
     if (r.status === 401) { setTimeout(() => location.reload(), 800); throw new Error((j && j.error) || 'Sin acceso'); }
@@ -144,6 +150,8 @@
       const e = await api(BASE + '/api/estado');
       S.desfase = e.ahora - Math.round((t0 + Date.now()) / 2);
       S.e = e;
+      S.lineas = e.config.lineas; // todas; a los turnos van sólo las que suben estados
+      if (EN_NODO) e.config.lineas = S.lineas.filter(l => l.estados !== false && !l.oculta);
       S.sinConexion = false;
       S.fotos = new Map(e.fotos.map(f => [f.id, f]));
       S.carpetas = new Map(e.carpetas.map(c => [c.nombre, c]));
@@ -156,7 +164,7 @@
     } catch (err) {
       S.sinConexion = true;
       if (!S.e) {
-        $('#vista').innerHTML = `<div class="instalar"><div><img src="${BASE}/icono-192.png" alt=""><h1>Sin conexión</h1><p class="sub">${esc(err.message)}. Revisá que la PC de la oficina esté prendida y el celular conectado.</p><button class="btn primario" data-acc="reintentar">Reintentar</button></div></div>`;
+        $('#vista').innerHTML = `<div class="instalar"><div><img src="${BASE}/icono-192.png" alt=""><h1>Sin conexión</h1><p class="sub">${esc(err.message)}. ${EN_NODO ? '' : 'Revisá que la PC de la oficina esté prendida y el celular conectado.'}</p><button class="btn primario" data-acc="reintentar">Reintentar</button></div></div>`;
       } else {
         pintarAviso();
         if (!silencioso) toast(err.message, 'error');
@@ -167,27 +175,37 @@
 
   // ------------------------------------------------------------ marco
   const SECCIONES = [
-    { id: 'hoy', t: 'Hoy', ico: 'hoy' },
+    EN_NODO ? { id: 'telefonos', t: 'Celulares', ico: 'celulares' } : { id: 'hoy', t: 'Hoy', ico: 'hoy' },
     { id: 'semana', t: 'Semana', ico: 'semana' },
     { id: 'galeria', t: 'Galería', ico: 'galeria' },
-    { id: 'celulares', t: 'Celulares', ico: 'celulares', admin: true },
-    { id: 'ajustes', t: 'Ajustes', ico: 'ajustes', admin: true },
+    ...(EN_NODO ? [] : [{ id: 'celulares', t: 'Celulares', ico: 'celulares', admin: true, encargado: true }]),
+    { id: 'ajustes', t: 'Ajustes', ico: 'ajustes', admin: true, encargado: true },
   ];
+  // Celulares y Ajustes son de la PC del encargado. Una oficina que entra por NODO (perfil) recibe
+  // encargado:false: aprueba, arma y copia, pero no asigna celulares ni toca ajustes.
+  const esEncargado = () => !!S.e?.admin && S.e.encargado !== false;
+  const puedeVer = s => (!s.admin || S.e.admin) && (!s.encargado || esEncargado());
   function pintarMarco() {
-    const secs = SECCIONES.filter(s => !s.admin || S.e.admin);
-    $('#tabs').innerHTML = secs.map(s => `<button class="tab" data-vista="${s.id}" data-acc="ir" data-a="${s.id}">${ICO[s.ico]}<span>${s.t}</span></button>`).join('');
-    $('#tabbar').innerHTML = secs.map(s => `<button data-vista="${s.id}" data-acc="ir" data-a="${s.id}">${ICO[s.ico]}<span>${s.t}</span></button>`).join('');
+    if (!S.e) return;
+    const secs = SECCIONES.filter(puedeVer), porAprobar = EN_NODO ? fotosDe(REVISAR).length : 0;
+    const rotulo = s => `${ICO[s.ico]}<span>${s.t}${s.id === 'galeria' && porAprobar ? ` <b class="cuenta" title="Para aprobar">${porAprobar}</b>` : ''}</span>`;
+    $('#tabs').innerHTML = secs.map(s => `<button class="tab" data-vista="${s.id}" data-acc="ir" data-a="${s.id}">${rotulo(s)}</button>`).join('');
+    $('#tabbar').innerHTML = secs.map(s => `<button data-vista="${s.id}" data-acc="ir" data-a="${s.id}">${rotulo(s)}</button>`).join('');
     const ls = cfg().lineas;
-    $('#selLineaCaja').hidden = ls.length < 2;
     $('#selLinea').innerHTML = ls.map(l => `<option value="${esc(l.id)}" ${l.id === S.linea ? 'selected' : ''}>${esc(l.nombre)}</option>`).join('');
-    $('#nombreApp').textContent = cfg().nombre || 'Flyers y Estados';
+    $('#nombreApp').textContent = V ? V.titulo() : cfg().nombre || 'Flyers y Estados';
+    if (V) $('#cuentaCel').innerHTML = V.cuenta();
     marcarTabs();
   }
-  function marcarTabs() { $$('[data-vista]').forEach(b => b.classList.toggle('activo', b.dataset.vista === S.vista)); }
+  function marcarTabs() {
+    $('#selLineaCaja').hidden = cfg().lineas.length < 2 || (EN_NODO && S.vista !== 'semana');
+    $('#cuentaCel').hidden = S.vista !== 'telefonos';
+    $$('[data-vista]').forEach(b => b.classList.toggle('activo', b.dataset.vista === S.vista));
+  }
   function pintarAviso() {
     const el = $('#aviso');
     let txt = '';
-    if (S.sinConexion) txt = 'Sin conexión con la PC de la oficina. Lo que ves puede estar desactualizado.';
+    if (S.sinConexion) txt = EN_NODO ? 'Los Estados se cortaron. Cerrá esta ventana y volvé a tocar Celulares.' : 'Sin conexión con la PC de la oficina. Lo que ves puede estar desactualizado.';
     else if (S.e && MOVIL && cfg().soloApp && !STANDALONE && !window.isSecureContext && !S.e.admin) txt = 'Estás entrando por WiFi sin HTTPS: funciona desde el navegador, pero para instalarla como app conectá el celular por USB a la PC (o pedí la dirección HTTPS de la oficina).';
     el.textContent = txt;
     el.hidden = !txt;
@@ -198,7 +216,7 @@
     const [v, ...resto] = h.split('/');
     const q = new URLSearchParams(location.search).get('v');
     const valida = x => SECCIONES.some(s => s.id === x);
-    S.vista = valida(v) ? v : valida(q) ? q : (S.vista || 'hoy');
+    S.vista = valida(v) ? v : valida(q) ? q : (S.vista || INICIO);
     S.carpeta = S.vista === 'galeria' && resto.length ? resto.join('/') : null;
   }
   function ir(v, carpeta) {
@@ -210,7 +228,7 @@
     leerRuta();
     S.seleccionando = false;
     S.sel.clear();
-    if (S.vista === 'celulares') cargarCelulares();
+    if (S.vista === 'celulares' && esEncargado()) cargarCelulares();
     if (S.vista === 'ajustes') S.borrador = null;
     render();
     window.scrollTo(0, 0);
@@ -218,12 +236,14 @@
 
   function render() {
     if (!S.e) return;
-    if (!S.e.admin && SECCIONES.find(s => s.id === S.vista)?.admin) S.vista = 'hoy';
+    const sec = SECCIONES.find(s => s.id === S.vista);
+    if (sec && !puedeVer(sec)) S.vista = INICIO;
     marcarTabs();
     if (debeInstalar()) { $('#vista').innerHTML = vistaInstalar(); return; }
-    const fn = { hoy: vistaHoy, semana: vistaSemana, galeria: vistaGaleria, celulares: vistaCelulares, ajustes: vistaAjustes }[S.vista] || vistaHoy;
+    const fn = { telefonos: V && V.vista, hoy: vistaHoy, semana: vistaSemana, galeria: vistaGaleria, celulares: vistaCelulares, ajustes: vistaAjustes }[S.vista] || vistaHoy;
     $('#vista').innerHTML = fn();
     despues();
+    if (V && S.vista === 'telefonos') V.despues();
   }
   const debeInstalar = () => cfg().soloApp && MOVIL && !STANDALONE && window.isSecureContext && !S.e.admin;
 
@@ -270,7 +290,7 @@
     if (!S.e.resumen.pool) h += vacioPool();
     const pend = S.e.admin ? fotosDe(REVISAR).length : 0;
     if (pend) h += `<div class="estado-galeria">${ICO.celulares}<div><b>${pend} foto${pend === 1 ? '' : 's'}</b> mandada${pend === 1 ? '' : 's'} desde los celulares espera${pend === 1 ? "" : "n"} aprobación.</div>${btn('abrir-carpeta', 'Revisar', 'check', 'chico primario', `data-c="${REVISAR}"`)}</div>`;
-    if (S.e.admin && !l?.serial && S.e.pc) h += `<div class="estado-galeria">${ICO.celulares}<div>Asigná un celular a <b>${esc(l?.nombre || 'esta línea')}</b> en <a href="#celulares">Celulares</a> para copiar los flyers directo a su galería.</div></div>`;
+    if (esEncargado() && !l?.serial && S.e.pc) h += `<div class="estado-galeria">${ICO.celulares}<div>Asigná un celular a <b>${esc(l?.nombre || 'esta línea')}</b> en <a href="#celulares">Celulares</a> para copiar los flyers directo a su galería.</div></div>`;
     const tarjetas = turnos().map(t => tarjetaTurno(h0, t, t.id === act.id)).filter(Boolean);
     h += tarjetas.join('') || `<div class="vacio">Hoy no hay turnos con flyers configurados.</div>`;
     const man = sumar(h0, 1);
@@ -332,7 +352,7 @@
     for (let i = 0; i < 7; i++) {
       const f = sumar(base, i);
       const filas = turnos().map(t => filaTurno(f, t, admin)).filter(Boolean).join('');
-      h += `<article class="tarjeta dia ${f === hoy() ? 'hoy' : ''} ${f < hoy() ? 'pasado' : ''}"><header><h3>${DIAS[dow(f)]} ${fUTC(f).getUTCDate()} ${f === hoy() ? '<span class="chip acento">Hoy</span>' : ''}</h3></header>${filas || '<p class="chico">Sin turnos.</p>'}</article>`;
+      h += `<article class="tarjeta dia ${f === hoy() ? 'hoy' : ''} ${f < hoy() ? 'pasado' : ''}"><header><h3>${DIAS[dow(f)]} ${fUTC(f).getUTCDate()} ${f === hoy() ? '<span class="chip acento">Hoy</span>' : ''}${S.e.tocan?.[f] ? ` <span class="chip">${esc(S.e.tocan[f])}</span>` : ''}</h3></header>${filas || '<p class="chico">Sin turnos.</p>'}</article>`;
     }
     return h + `</div>`;
   }
@@ -340,7 +360,7 @@
     const s = slotDe(S.linea, f, t.id), n = cant(f, t.id), ids = s?.fotos || [];
     if (!n && !ids.length) return '';
     const estado = s?.publicado ? `<span class="chip ok" title="Publicado">${ICO.check}</span>`
-      : s?.enviado ? `<span class="chip acento" title="Copiado al celular">${ICO.enviar}</span>`
+      : s?.enviado ? `<span class="chip acento" title="${EN_NODO ? 'Mandado' : 'Copiado'} al celular">${ICO.enviar}</span>`
         : s?.bloqueado ? `<span class="chip" title="Bloqueado">${ICO.candado}</span>` : '';
     const futuro = f >= hoy();
     return `<div class="fila-turno" data-fecha="${f}" data-turno="${esc(t.id)}">`
@@ -353,6 +373,25 @@
   const REVISAR = 'Para revisar';
   const fotosDe = c => [...S.fotos.values()].filter(f => f.carpeta === c).sort((a, b) => b.subido - a.subido);
   function vistaGaleria() { return S.carpeta && S.carpetas.has(S.carpeta) ? vistaCarpeta(S.carpeta) : vistaCarpetas(); }
+  // Un día, una carpeta (Juan, 29/12): "una de explicación del panel, otra de flyers comunes y otra de premios".
+  const DE_CADA_DIA = ['Explicación del panel', 'Flyers comunes', 'Premios'];
+  const cuandoDia = f => f === hoy() ? 'hoy' : f === sumar(hoy(), 1) ? 'mañana' : `${DIAS[dow(f)].toLowerCase()} ${fUTC(f).getUTCDate()}`;
+  const ordenPorDia = () => (cfg().porDia?.orden || []).filter(n => S.carpetas.has(n));
+  const enRotacion = () => [...S.carpetas.values()].filter(c => c.rot && !c.obligatoria && c.nombre !== REVISAR).map(c => c.nombre);
+  function panelPorDia() {
+    const activa = !!cfg().porDia?.activa, orden = ordenPorDia(), hay = n => [...S.carpetas.keys()].some(x => x.toLowerCase() === n.toLowerCase());
+    let h = `<section class="tarjeta reglas por-dia"><label class="switch"><input type="checkbox" data-cambio="por-dia" ${activa ? 'checked' : ''}><span class="riel"></span><span>Una carpeta distinta cada día</span></label>`;
+    if (!activa) return h + `<p class="chico">Ahora salen mezcladas todas las carpetas en rotación. Si lo activás, cada día le toca a una y sus flyers van primero.</p></section>`;
+    const dias = Object.keys(S.e.tocan || {}).filter(f => f >= hoy()).sort();
+    h += `<ol class="dias-carpeta">${orden.map((n, i) => {
+      const f = dias.find(x => S.e.tocan[x] === n), tiene = fotosDe(n).filter(x => !x.pausada).length;
+      return `<li><button type="button" class="nombre" data-acc="abrir-carpeta" data-c="${esc(n)}">${esc(n)}</button>${tiene ? `<span class="chip ${f === hoy() ? 'acento' : ''}">${f ? cuandoDia(f) : 'no le toca'}</span><span class="chico">${tiene} flyer${tiene === 1 ? '' : 's'}</span>` : '<span class="chip alerta">sin flyers: se saltea</span>'}<span class="espacio"></span>`
+        + (tiene && f !== hoy() ? btn('por-dia-hoy', 'Que le toque hoy', '', 'chico', `data-c="${esc(n)}"`) : '') + (i ? btn('por-dia-subir', 'Antes', '', 'chico fantasma', `data-c="${esc(n)}"`) : '') + btn('por-dia-sacar', 'Sacar', '', 'chico fantasma', `data-c="${esc(n)}"`) + `</li>`;
+    }).join('')}</ol>`;
+    const otras = enRotacion().filter(n => !orden.includes(n)), faltan = DE_CADA_DIA.filter(n => !hay(n));
+    if (otras.length || faltan.length) h += `<div class="fila">${otras.map(n => btn('por-dia-sumar', 'Sumar ' + esc(n), 'plus', 'chico', `data-c="${esc(n)}"`)).join('')}${faltan.length ? btn('por-dia-crear', 'Crear ' + esc(faltan.length === 1 ? faltan[0] : faltan.slice(0, -1).join(', ') + ' y ' + faltan.at(-1)), 'plus', 'chico') : ''}</div>`;
+    return h + `<p class="chico">Si a la del día no le alcanzan los flyers, el turno se completa con los de las otras. Lo que ya se mandó, se publicó o elegiste a mano no cambia.</p></section>`;
+  }
   function vistaCarpetas() {
     // 'Para revisar' (lo que mandaron los celulares) va primero mientras tenga algo.
     const revisar = c => c.nombre === REVISAR && fotosDe(c.nombre).length ? 1 : 0;
@@ -360,7 +399,7 @@
     return `<div class="cabecera"><div><h1>Galería</h1><p class="sub">${S.fotos.size} archivos en ${cs.length} carpetas</p></div><div class="fila">`
       + (S.e.admin ? btn('nueva-carpeta', 'Nueva carpeta', 'plus') : '')
       + (S.e.admin && !MOVIL ? btn('subir-carpeta', 'Subir una carpeta', 'carpeta') : '')
-      + `</div></div><div class="carpetas">${cs.map(tarjetaCarpeta).join('')}</div>`;
+      + `</div></div>${EN_NODO && S.e.admin ? panelPorDia() : ''}<div class="carpetas">${cs.map(tarjetaCarpeta).join('')}</div>`;
   }
   function tarjetaCarpeta(c) {
     const fs = fotosDe(c.nombre), muestra = fs.filter(f => urlMini(f)).slice(0, 4);
@@ -526,12 +565,14 @@
     return {
       nombre: c.nombre || '',
       turnos: turnos().map(t => ({ id: t.id, nombre: t.nombre, hora: t.hora, cant: [0, 1, 2, 3, 4, 5, 6].map(d => +(c.cantidades?.[d]?.[t.id] || 0)) })),
-      lineas: c.lineas.map(l => ({ id: l.id, nombre: l.nombre })),
       separacionHoras: c.separacionHoras, lineasComparten: c.lineasComparten, horizonteDias: c.horizonteDias,
+      ...(EN_NODO ? {} : { // en NODO las líneas son los celulares: no se escriben a mano
+      lineas: c.lineas.map(l => ({ id: l.id, nombre: l.nombre })),
       carpetaCelular: c.carpetaCelular, limpiarAntesDeEnviar: c.limpiarAntesDeEnviar, borrarAlPublicar: c.borrarAlPublicar, autoEnviar: c.autoEnviar, autoEnviarMinutos: c.autoEnviarMinutos,
       adbAutoReverse: c.adbAutoReverse, adbRuta: c.adbRuta || '', paqueteWhatsapp: c.paqueteWhatsapp || 'com.whatsapp',
       requerirClave: c.requerirClave, soloApp: c.soloApp, puerto: c.puerto, urlPublica: c.urlPublica || '',
       central: { url: c.central?.url || '', clave: c.central?.clave || '', minutos: c.central?.minutos || 10 },
+      }),
     };
   }
   const campo = (etq, input, ayuda = '') => `<label class="campo"><span>${etq}</span>${input}${ayuda ? `<small>${ayuda}</small>` : ''}</label>`;
@@ -542,21 +583,23 @@
     if (!S.borrador) S.borrador = nuevoBorrador();
     const b = S.borrador, r = S.e.resumen.porLinea[S.linea];
     const total = b.turnos.reduce((a, t) => a + t.cant.reduce((x, y) => x + (+y || 0), 0), 0);
-    let h = `<div class="cabecera"><div><h1>Ajustes</h1><p class="sub">Se guarda en esta PC y vale para todos los dispositivos de la oficina.</p></div></div>`;
-    h += `<section class="seccion"><h2>Oficina</h2><div class="tarjeta form-grilla">${campo('Nombre que se muestra', inTxt('nombre', b.nombre, 'placeholder="Flyers y Estados" maxlength="40"'))}</div></section>`;
+    let h = `<div class="cabecera"><div><h1>Ajustes</h1><p class="sub">${EN_NODO ? 'Cuándo cambian los flyers y cuántos lleva cada turno.' : 'Se guarda en esta PC y vale para todos los dispositivos de la oficina.'}</p></div></div>`;
+    if (!EN_NODO) h += `<section class="seccion"><h2>Oficina</h2><div class="tarjeta form-grilla">${campo('Nombre que se muestra', inTxt('nombre', b.nombre, 'placeholder="Flyers y Estados" maxlength="40"'))}</div></section>`;
     h += `<section class="seccion"><h2>Turnos</h2><div class="tarjeta"><div class="filas-edit">`
       + b.turnos.map((t, i) => `<div class="fila-edit"><input type="text" data-b="turnos.${i}.nombre" value="${esc(t.nombre)}" aria-label="Nombre del turno" placeholder="Nombre"><input type="time" data-b="turnos.${i}.hora" value="${esc(t.hora)}" aria-label="Hora de inicio"><button type="button" class="btn icono fantasma" data-acc="b-quitar" data-lista="turnos" data-i="${i}" aria-label="Quitar turno">${ICO.x}</button></div>`).join('')
       + `</div><div>${btn('b-agregar-turno', 'Agregar turno', 'plus', 'chico')}</div><p class="chico">La hora es cuando arranca el turno: a esa hora cambian los flyers.</p></div></section>`;
     h += `<section class="seccion"><h2>Flyers por turno</h2><div class="tarjeta"><div class="tabla-scroll"><table class="tabla"><thead><tr><th>Turno</th>${ORDEN.map(d => `<th>${DIAS_C[d]}</th>`).join('')}</tr></thead><tbody>`
       + b.turnos.map((t, i) => `<tr><td>${esc(t.nombre || 'Turno')}</td>${ORDEN.map(d => `<td><input type="number" min="0" max="30" data-b="turnos.${i}.cant.${d}" value="${t.cant[d]}" aria-label="${esc(t.nombre)} ${DIAS[d]}"></td>`).join('')}</tr>`).join('')
       + `</tbody></table></div><div class="fila">${btn('b-copiar-lunes', 'Copiar el lunes a todos los días', 'copiar', 'chico')}<span class="chico">Total: <b>${total}</b> flyers por semana en cada línea.</span></div></div></section>`;
-    h += `<section class="seccion"><h2>Líneas</h2><div class="tarjeta"><p class="chico">Una línea es un celular o cuenta que publica estados. Cada una tiene su propia rotación.</p><div class="filas-edit">`
+    if (EN_NODO) h += `<section class="seccion"><h2>Celulares que suben estados</h2><div class="tarjeta"><div class="elegir-cel">${S.lineas.filter(l => !l.oculta && l.serial).map(l => `<label class="switch"><input type="checkbox" data-cambio="sube-estados" value="${esc(l.id)}" ${l.estados !== false ? 'checked' : ''}><span class="riel"></span><span>${esc(l.nombre)}</span></label>`).join('') || '<p class="chico">Aparecen cuando se conectan los celulares.</p>'}</div>${inSw('lineasComparten', b.lineasComparten, 'Los celulares comparten contactos (que no salga el mismo flyer en dos celulares a la vez)')}</div></section>`;
+    else h += `<section class="seccion"><h2>Líneas</h2><div class="tarjeta"><p class="chico">Una línea es un celular o cuenta que publica estados. Cada una tiene su propia rotación.</p><div class="filas-edit">`
       + b.lineas.map((l, i) => `<div class="fila-edit dos"><input type="text" data-b="lineas.${i}.nombre" value="${esc(l.nombre)}" aria-label="Nombre de la línea"><button type="button" class="btn icono fantasma" data-acc="b-quitar" data-lista="lineas" data-i="${i}" aria-label="Quitar línea">${ICO.x}</button></div>`).join('')
       + `</div><div>${btn('b-agregar-linea', 'Agregar línea', 'plus', 'chico')}</div>${inSw('lineasComparten', b.lineasComparten, 'Las líneas comparten contactos (que no salga la misma foto en dos líneas cerca)')}</div></section>`;
     h += `<section class="seccion"><h2>Rotación</h2><div class="tarjeta form-grilla">`
       + campo('Separación mínima entre repeticiones (horas)', inNum('separacionHoras', b.separacionHoras, 0, 720), `0 = automática${r ? ` (hoy: ${fmtH(r.minimo)}; cada foto vuelve cada ~${fmtH(r.auto)})` : ''}`)
       + campo('Días que se arman por adelantado', inNum('horizonteDias', b.horizonteDias, 1, 31))
       + `</div></section>`;
+    if (EN_NODO) return h + `<p class="chico">Los flyers quedan guardados en esta PC.</p><div id="barraGuardar">${barraGuardar()}</div>`;
     h += `<section class="seccion"><h2>Celulares (ADB)</h2><div class="tarjeta"><div class="form-grilla">`
       + campo('Carpeta en el celular', inTxt('carpetaCelular', b.carpetaCelular), 'Aparece como un álbum en la galería')
       + campo('WhatsApp a abrir', `<select data-b="paqueteWhatsapp"><option value="com.whatsapp" ${b.paqueteWhatsapp === 'com.whatsapp' ? 'selected' : ''}>WhatsApp</option><option value="com.whatsapp.w4b" ${b.paqueteWhatsapp === 'com.whatsapp.w4b' ? 'selected' : ''}>WhatsApp Business</option></select>`)
@@ -750,7 +793,7 @@
         if (x.status === 200 && j) {
           if (j.duplicada) COLA.dup++;
           else { S.fotos.set(j.foto.id, j.foto); try { await subirMiniatura(j.foto.id, it.f, j.foto.tipo); } catch { /* se genera después */ } }
-        } else { COLA.errores++; COLA.ultimoError = (j && j.error) || `Error ${x.status}`; }
+        } else { COLA.errores++; COLA.ultimoError = `${it.f.name}: ${(j && j.error) || 'error ' + x.status}`; }
         res();
       };
       x.onerror = () => { COLA.errores++; COLA.ultimoError = 'Se cortó la conexión'; res(); };
@@ -910,7 +953,7 @@
   }
 
   // ------------------------------------------------------------ acciones
-  const datosSlot = el => { const c = el.closest('[data-turno]'); return { linea: S.linea, fecha: c.dataset.fecha, turno: c.dataset.turno }; };
+  const datosSlot = el => { const c = el.closest('[data-turno]'); return { linea: c.dataset.linea || S.linea, fecha: c.dataset.fecha, turno: c.dataset.turno }; };
   const serialDeLinea = () => lineaAct()?.serial;
   async function marcarPublicado(fecha, turno, valor) {
     await api(BASE + '/api/plan/marcar', { linea: S.linea, fecha, turno, publicado: valor });
@@ -921,6 +964,11 @@
     const r = await api(BASE + '/api/carpetas/editar', { nombre: S.carpeta, ...cambios });
     if (r.nombre !== S.carpeta) { S.carpeta = r.nombre; history.replaceState(null, '', '#galeria/' + enc(r.nombre)); }
     await cargar();
+  }
+  async function porDia(cambios, msg) {
+    await api(BASE + '/api/nodo/por-dia', cambios);
+    await cargar();
+    if (msg) toast(msg);
   }
   async function aprobarFoto(id, op) {
     const r = await api(BASE + '/api/aprobar', { id, ...op });
@@ -981,7 +1029,7 @@
     regenerar: async () => {
       const base = sumar(lunesDe(hoy()), S.semana * 7), fin = sumar(base, 6), desde = base < hoy() ? hoy() : base;
       const dias = Math.round((fUTC(fin) - fUTC(desde)) / 864e5) + 1;
-      const ok = await confirmar(`Se rearman los turnos del <b>${rangoTxt(desde, fin)}</b> que no estén publicados, copiados al celular ni bloqueados, en todas las líneas. La biblioteca no se toca.`, 'Regenerar');
+      const ok = await confirmar(`Se rearman los turnos del <b>${rangoTxt(desde, fin)}</b> que no estén publicados, ${EN_NODO ? 'mandados' : 'copiados'} al celular ni bloqueados, en ${EN_NODO ? 'todos los celulares' : 'todas las líneas'}. La biblioteca no se toca.`, 'Regenerar');
       if (!ok) return;
       const r = await api(BASE + '/api/plan/generar', { modo: 'regenerar', desde, dias });
       await cargar();
@@ -989,7 +1037,7 @@
     },
     'slot-foto': el => {
       const s = datosSlot(el), slot = slotDe(s.linea, s.fecha, s.turno), i = +el.dataset.i, id = slot?.fotos?.[i];
-      const f = S.fotos.get(id), fijo = slot && (slot.publicado || slot.enviado || slot.bloqueado), editable = S.e.admin && s.fecha >= hoy() && !fijo;
+      const f = S.fotos.get(id), fijo = slot && (slot.publicado || slot.enviado || slot.bloqueado), editable = S.e.admin && (s.fecha >= hoy() || (V && V.editable(s.fecha, s.turno))) && !fijo;
       const ops = [{ t: 'Ver en grande', ico: 'galeria', fn: () => abrirVisor(slot.fotos, i) }];
       if (editable) {
         ops.push({ t: 'Cambiar por otra', sub: 'Elige la mejor alternativa disponible', ico: 'rotar', fn: async () => { await api(BASE + '/api/plan/cambiar', { ...s, idx: i }); await cargar(); toast('Foto cambiada'); } });
@@ -1012,11 +1060,11 @@
       if (futuro && !fijo) ops.push({ t: 'Rearmar este turno', sub: 'Elige otras fotos', ico: 'rotar', fn: async () => { await api(BASE + '/api/plan/rehacer', s); await cargar(); toast('Turno rearmado'); } });
       if (futuro) ops.push({ t: 'Agregar una foto a mano', ico: 'plus', fn: () => { S.picker = { ...s, ya: [...(slot?.fotos || [])], carpeta: '__elegibles' }; pintarPicker(); } });
       if (slot?.fotos?.length) {
-        if (serialDeLinea()) ops.push({ t: 'Copiar al celular', ico: 'enviar', fn: async () => { const r = await api(BASE + '/api/adb/enviar', s); await cargar(); toast(`Listo: ${r.enviados} fotos copiadas`); } });
+        if (serialDeLinea() && !EN_NODO) ops.push({ t: 'Copiar al celular', ico: 'enviar', fn: async () => { const r = await api(BASE + '/api/adb/enviar', s); await cargar(); toast(`Listo: ${r.enviados} fotos copiadas`); } });
         ops.push({ t: 'Descargar ZIP', ico: 'descargar', fn: () => descargarZip(`linea=${enc(s.linea)}&fecha=${s.fecha}&turno=${enc(s.turno)}`) });
         ops.push({ t: slot.publicado ? 'Desmarcar publicado' : 'Marcar publicado', ico: 'check', fn: () => marcarPublicado(s.fecha, s.turno, !slot.publicado) });
         ops.push({ t: slot.bloqueado ? 'Desbloquear' : 'Bloquear selección', sub: 'Bloqueado no cambia al regenerar', ico: 'candado', fn: async () => { await api(BASE + '/api/plan/marcar', { ...s, bloqueado: !slot.bloqueado }); await cargar(); } });
-        if (slot.enviado || slot.publicado) ops.push({ t: 'Liberar', sub: 'Quita publicado/copiado para poder rearmarlo', ico: 'rotar', fn: async () => { await api(BASE + '/api/plan/marcar', { ...s, liberar: true }); await cargar(); } });
+        if (slot.enviado || slot.publicado) ops.push({ t: 'Liberar', sub: `Quita publicado/${EN_NODO ? 'mandado' : 'copiado'} para poder rearmarlo`, ico: 'rotar', fn: async () => { await api(BASE + '/api/plan/marcar', { ...s, liberar: true }); await cargar(); } });
       }
       menu(`${nombreTurno(s.turno)} · ${etiqueta(s.fecha)}`, ops);
     },
@@ -1041,6 +1089,11 @@
       await cargar();
       ir('galeria', r.nombre);
     },
+    'por-dia-hoy': el => porDia({ hoy: el.dataset.c }, `Listo: hoy le toca a ${el.dataset.c}`),
+    'por-dia-sumar': el => porDia({ orden: [...ordenPorDia(), el.dataset.c] }),
+    'por-dia-sacar': el => porDia({ orden: ordenPorDia().filter(n => n !== el.dataset.c) }),
+    'por-dia-subir': el => { const l = ordenPorDia(), i = l.indexOf(el.dataset.c); if (i > 0) [l[i - 1], l[i]] = [l[i], l[i - 1]]; return porDia({ orden: l }); },
+    'por-dia-crear': () => porDia({ crear: true }, 'Carpetas creadas. Entrá a cada una y subile sus flyers'),
     subir: () => { S.destinoSubida = S.carpeta; $('#inputArchivos').click(); },
     'subir-carpeta': () => $('#inputCarpeta').click(),
     seleccionar: () => { S.seleccionando = !S.seleccionando; S.sel.clear(); render(); },
@@ -1164,7 +1217,7 @@
     'b-descartar': () => { S.borrador = null; render(); },
     'b-guardar': async () => {
       const b = S.borrador;
-      const lineasAntes = cfg().lineas.map(l => l.id), quitadas = lineasAntes.filter(id => !b.lineas.some(l => l.id === id));
+      const lineasAntes = cfg().lineas.map(l => l.id), quitadas = b.lineas ? lineasAntes.filter(id => !b.lineas.some(l => l.id === id)) : [];
       if (quitadas.length && !await confirmar('Quitaste una línea: se borra su plan de turnos. ¿Seguimos?', 'Guardar', true)) return;
       const r = await api(BASE + '/api/config', b);
       S.borrador = null;
@@ -1237,6 +1290,8 @@
     'carpeta-rot': el => editarCarpeta({ rot: el.checked }).then(() => { if (el.checked) toast('Listo: estas fotos ya entran en la rotación'); }),
     'carpeta-compartida': el => editarCarpeta({ compartida: el.checked }),
     'carpeta-obligatoria': el => editarCarpeta({ obligatoria: el.checked }).then(() => { if (el.checked) toast('Listo: esos días salen sí o sí en todos los celulares'); }),
+    'por-dia': el => porDia({ activa: el.checked, ...(el.checked && !ordenPorDia().length ? { orden: enRotacion() } : {}) }),
+    'sube-estados': async el => { await api(BASE + '/api/nodo/sube-estados', { linea: el.value, sube: el.checked }); await cargar(true); },
     'asignar-linea': async el => {
       const serial = el.closest('[data-serial]').dataset.serial;
       await api(BASE + '/api/adb/asignar', { serial, linea: el.value });
@@ -1281,15 +1336,24 @@
   // ------------------------------------------------------------ arranque
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.instalarEvt = e; if (S.e && debeInstalar()) render(); });
   window.addEventListener('appinstalled', () => toast('App instalada'));
-  if (!BASE && 'serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if (!BASE && !EN_NODO && 'serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
   // Adentro de NODO Celulares (/estados/): botón para volver a la lista de celulares.
   if (BASE) { const v = document.createElement('a'); v.href = '/'; v.className = 'btn chico volver-cel'; v.textContent = '← Celulares'; document.querySelector('.barra')?.prepend(v); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && S.e) cargar(true); });
   setInterval(() => { if (!document.hidden && S.e) cargar(true); }, 45000);
 
+  if (EN_NODO) {
+    $('#selLineaCaja span').textContent = 'Celular';
+    V = window.vistaTelefonos({
+      S, api, esc, btn, tog, mini, ICO, REVISAR, fotosDe, turnos, turnoActual, nombreTurno, slotDe, cant, hoy, sumar, minutos, minAhora, hhmm, toast, menu, ir, cargar, render,
+      marco: pintarMarco, puedeRepintar, abrirModal, cerrarModal, copiarTexto, subirMiniatura,
+      elegirLinea: id => { S.linea = id; guardarL('linea', id); $('#selLinea').value = id; },
+    });
+    Object.assign(ACC, V.acciones);
+  }
   leerRuta();
   cargar().then(async () => {
-    if (S.vista === 'celulares') cargarCelulares();
+    if (S.vista === 'celulares' && esEncargado()) cargarCelulares();
     const q = new URLSearchParams(location.search);
     if (q.has('v') || q.has('nuevo')) history.replaceState(null, '', location.pathname + location.hash);
     if (q.get('nuevo') === '1' && S.e?.yo) {

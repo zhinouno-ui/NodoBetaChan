@@ -185,7 +185,7 @@ function armarLector(opciones) {
   };
   vm.createContext(ctx);
   vm.runInContext(
-    cortar('function _fichasAgenteOcupado(){', 'function abrirModalTransferirBilleteras(){')
+    cortar('function _fichasAgenteOcupado(){', 'async function abrirModalTransferirBilleteras(){')
       .replace('window._fichasLeyendo = window._fichasLeyendo || {};', 'window._fichasLeyendo = window._fichasLeyendo || {};'),
     ctx
   );
@@ -289,7 +289,7 @@ test('fuera de la app de escritorio no puede leer y lo dice', async () => {
 test('mirar NO rechaza nada: este camino no toca solicitudes', () => {
   // El auto-rechazo por falta de fichas es del escaneo en segundo plano, que confirma con una 2ª
   // lectura. "Ver" sólo lee: si leyera y rechazara, mirar un retiro lo rechazaría.
-  const lector = cortar('window.revisarFichasRetiro = function', 'function abrirModalTransferirBilleteras(){');
+  const lector = cortar('window.revisarFichasRetiro = function', 'async function abrirModalTransferirBilleteras(){');
   for (const prohibido of ['actualizarSolicitudPortal', 'RECHAZADA', 'registrarEnHistorial', 'notificarUsuarioEnChat']) {
     assert.ok(!lector.includes(prohibido), 'no debería nombrar "' + prohibido + '"');
   }

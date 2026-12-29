@@ -306,6 +306,11 @@ function pageIsBlocked() {
 }
 // ── Recargas: nada se mueve de pantalla encima de una operación (H-7) ────────
 let _opsEnCurso = 0;          // llamadas de operación del panel corriendo en esta ventana
+// Una lectura de fondo (el saldo del agente, el cotejo) suelta la ventana si entra una carga o un retiro (26/12: la carga
+// esperaba a que terminara). No es el freno del operador: una operación nunca lo mira. Se cortan las lecturas que ya
+// habían arrancado, por número de turno: la que el operador pide justo después no se corta.
+let _lecturas = 0, _soltadas = 0;
+const CEDIDA = { ok: false, ocupado: true, motivo: 'CEDIDA', message: 'Hay una operación en curso: se lee después.' };
 let _ultimaNavegacion = 0;    // cuándo se recargó por última vez
 // H-7 / D-101 · el operador está entrando: NADA le recarga la página. _opsEnCurso no alcanza,
 // porque iniciarSesion no es un MÉTODO DE OPERACIÓN y por ese lado el contador queda en cero.
@@ -1182,11 +1187,11 @@ function leerBalanceFichasReporte() {
 }
 // Navega a tokens-report (menú in-page o URL directa) y, si la tabla está vacía, clickea "Filtrar"
 // (la página tiene filtro de fecha + botón "Filtrar" con rango por defecto → sin eso, tabla vacía).
-async function irAReporteFichas(timeout = 12000) {
+async function irAReporteFichas(timeout = 12000, cedio = () => false) {
   if (leerBalanceFichasReporte()) return true;
   const t = now() + timeout;
   let usedUrl = false;
-  while (now() < t) {
+  while (now() < t && !cedio()) {
     _chequearFreno('yendo a reporte de fichas');
     if (leerBalanceFichasReporte()) return true;
     if (!/tokens-report/i.test(location.href)) {
@@ -1198,7 +1203,7 @@ async function irAReporteFichas(timeout = 12000) {
       if (filtrar) clickElement(filtrar);
     }
     const t2 = now() + 3000;
-    while (now() < t2) { if (leerBalanceFichasReporte()) return true; await delay(150); }
+    while (now() < t2 && !cedio()) { if (leerBalanceFichasReporte()) return true; await delay(150); }
   }
   return !!leerBalanceFichasReporte();
 }
@@ -1218,6 +1223,7 @@ async function volverABusqueda(timeout = 8000) {
   return !!findSearchInput();
 }
 async function obtenerSaldoAgente(options = {}) {
+  const turno = ++_lecturas, cedio = () => _soltadas >= turno;
   if (pageNeedsLogin()) return { ok: false, needsLogin: true };
   // En BET300 leer las fichas obliga a irse al reporte y volver. Si hay un modal de trabajo abierto,
   // alguien está en el medio de una carga o un retiro: se lee el header y listo. Moverse de pantalla
@@ -1228,10 +1234,11 @@ async function obtenerSaldoAgente(options = {}) {
   let result = null;
   // BET300: el header trae el saldo con error → leemos la fila MÁS RECIENTE de tokens-report.
   try {
-    await irAReporteFichas(options.timeout || 12000);
+    await irAReporteFichas(options.timeout || 12000, cedio);
     const bal = leerBalanceFichasReporte();
     if (bal && bal.value > 0) result = { ok: true, balance: bal, fuente: 'tokens-report' };
   } catch (_e) {}
+  if (!result && cedio()) result = CEDIDA;
   if (!result) {
     // Fallback: header (puede estar mal, pero es mejor que nada si el reporte no cargó).
     await waitFor(() => readAgentBalance().value > 0, 4000).catch(() => {});
@@ -1512,26 +1519,30 @@ async function leerMovimientosCredito(args = {}) {
   const desde = Number(args.desdeMs) || (now() - 6 * 3600000);
   const alias = String(args.alias || '').trim().toLowerCase();
   const tope = Math.max(1, Math.min(Number(args.maxPaginas) || 15, 40));
+  const turno = ++_lecturas, cedio = () => _soltadas >= turno;
   try {
     // Ir por el menú, sin recargar (es una SPA). Si no está el menú, por la dirección.
     if (!/\/agents\/tokens-report/i.test(location.pathname)) {
       await limpiarCartelesInicio().catch(() => {});
       const it = findMenuItem(/reporte de carga|carga y descarga/i);
       if (it) clickElement(it); else return { ok: false, motivo: 'OTRA_PANTALLA', message: 'No encontré "Reporte de carga y descarga" en el menú.' };
-      await waitFor(() => /\/agents\/tokens-report/i.test(location.pathname), 8000, 150, 'ir-reporte').catch(() => {});
+      await waitFor(() => cedio() || /\/agents\/tokens-report/i.test(location.pathname), 8000, 150, 'ir-reporte').catch(() => {});
+      if (cedio()) return CEDIDA;
     }
     if (!/\/agents\/tokens-report/i.test(location.pathname)) return { ok: false, motivo: 'OTRA_PANTALLA', message: 'No pude abrir el Reporte de carga y descarga.' };
     // Esperar a que se dibuje la tabla (filas o, si no hay movimientos, la tabla vacía y quieta).
-    let listo = await waitFor(() => _filasReporte().length > 0, 10000, 200, 'reporte-filas').then(() => true).catch(() => false);
+    let listo = await waitFor(() => cedio() || _filasReporte().length > 0, 10000, 200, 'reporte-filas').then(() => true).catch(() => false);
     if (!listo) {
       const filtrar = findByText(/^filtrar$/i, 'button, .v-btn');
-      if (filtrar) { clickElement(filtrar); listo = await waitFor(() => _filasReporte().length > 0, 8000, 200, 'reporte-filtrar').then(() => true).catch(() => false); }
+      if (filtrar) { clickElement(filtrar); listo = await waitFor(() => cedio() || _filasReporte().length > 0, 8000, 200, 'reporte-filtrar').then(() => true).catch(() => false); }
     }
+    if (cedio()) return CEDIDA;
     if (!listo) return { ok: true, filas: [], completo: false, paginas: 0, message: 'El reporte no mostró movimientos.' };
     const filas = [];
     let completo = false, paginas = 0, firmaAnterior = '';
     while (paginas < tope) {
       await delay(400);
+      if (cedio()) return CEDIDA;
       const pagina = _filasReporte();
       const firma = pagina.map(f => f.fecha + f.alias + f.cantidad).join('|');
       if (!pagina.length || firma === firmaAnterior) break;
@@ -1541,7 +1552,7 @@ async function leerMovimientosCredito(args = {}) {
       const sig = Array.from(document.querySelectorAll('button')).filter(isVisible).find(b => b.querySelector('.mdi-chevron-right'));
       if (!sig || sig.disabled || sig.classList.contains('v-btn--disabled')) { completo = true; break; }
       clickElement(sig);
-      await waitFor(() => _filasReporte().map(f => f.fecha + f.alias + f.cantidad).join('|') !== firmaAnterior, 8000, 200, 'reporte-pagina').catch(() => {});
+      await waitFor(() => cedio() || _filasReporte().map(f => f.fecha + f.alias + f.cantidad).join('|') !== firmaAnterior, 8000, 200, 'reporte-pagina').catch(() => {});
     }
     return { ok: true, filas, completo, paginas };
   } catch (e) {
@@ -1569,7 +1580,8 @@ const api = {
   iniciarSesion,
   estadoPagina: status,
   recuperarFlujo: async () => { await recuperarFlujoPendiente(); return status(); },
-  abortarOperacion: () => { _abortOperacion = true; return { ok: true, message: 'Freno solicitado.' }; }
+  abortarOperacion: () => { _abortOperacion = true; return { ok: true, message: 'Freno solicitado.' }; },
+  soltarLectura: () => { _soltadas = _lecturas; return { ok: true }; }
 };
 const METODOS_OPERACION = new Set(['buscarUsuario', 'cargarSaldo', 'retirarSaldo', 'crearUsuario', 'cambiarClave', 'guardarWhatsappOficina']);
 

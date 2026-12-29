@@ -2439,6 +2439,7 @@
     if(method==='cambiarClave')return 'cambió la clave'+(ultimoAlias?' de '+ultimoAlias:'');
     if(method==='obtenerSaldoAgente')return 'leyó el saldo de la cuenta';
     if(method==='leerMovimientosCredito'){
+      if(r&&r.motivo==='SIN_CARGAS')return 'no hay cargas registradas';
       const n=Array.isArray(r?.filas)?r.filas.length:0,al=a[0]&&a[0].alias;
       return 'leyó '+n+' movimiento'+(n===1?'':'s')+(al?' de '+al:'');
     }
@@ -2458,7 +2459,7 @@
   }
   function agentes(method,r,err,args){
     const def=AGENTES.find(a=>a[0]===method);
-    if(!def)return false;
+    if(!def||r?.motivo==='CEDIDA')return false;   // la cortó una operación: ni anduvo ni falló
     const ok=!err&&!!r&&r.ok!==false;
     if(method==='buscarUsuario'&&args&&typeof args[0]==='string')ultimoAlias=String(args[0]).trim();
     return accion(sistemaAgentes(),def[1],ok,{motivo:ok?'':motivoAgentes(r,err),prueba:ok?pruebaAgentes(method,args,r):''});
@@ -2582,14 +2583,12 @@
     const estado = await root.callDrex('estadoPagina');
     health.reply(null);
     if(estado?.needsLogin || estado?.pageError) return falla('ERROR', 'FICHAS_SIN_SESION');
-    // Leer el saldo navega la ventana en algunos casinos: con el mismo candado que el widget de saldo,
-    // para no meterse en el medio de una carga o un retiro.
-    const candado = typeof root._drexGlobalLock === 'function' && typeof root._drexGlobalUnlock === 'function';
-    if(candado && !root._drexGlobalLock('prueba de lectura de fichas')) return { ok:false, detalle:salud().motivo('AGENTE_OCUPADO') };
+    // Leer el saldo navega la ventana en algunos casinos: la cola no lo mete en el medio de una carga o un
+    // retiro, y lo corta si entra una (motivo CEDIDA).
     let lectura;
     try{ lectura = await root.callDrex('obtenerSaldoAgente'); }
     catch(_e){ return falla('ERROR', 'FICHAS_SIN_RESPUESTA'); }
-    finally{ if(candado) root._drexGlobalUnlock(); }
+    if(lectura?.motivo === 'CEDIDA') return { ok:false, detalle:salud().motivo('AGENTE_OCUPADO') };
     if(!lectura) return falla('ERROR', 'FICHAS_SIN_RESPUESTA');
     if(lectura.needsLogin || lectura.pageError) return falla('ERROR', 'FICHAS_SIN_SESION');
     const raw = String(lectura.balance?.raw || '').trim();
@@ -2600,6 +2599,7 @@
   }
   async function controlDeFichas(){
     const lectura = await root._watchdogLeer();
+    if(lectura?.cedida) return { ok:false, detalle:salud().motivo('AGENTE_OCUPADO') };
     if(lectura?.drexNeedsLogin) return { ok:false, detalle:salud().motivo('FICHAS_SIN_SESION') };
     return lectura?.drexFichas != null && lectura?.chuniorFichas != null
       ? { ok:true } : { ok:false, detalle:'No se pudieron leer las fichas de los dos lados' };
@@ -2907,9 +2907,18 @@
     return name && !['PANEL','OPERADOR'].includes(upper(name)) ? 'Operador · ' + name : 'Operador';
   }
   function className(message){ return { USUARIO:'user', OPERADOR:'op', BOT:'bot', SISTEMA:'system' }[role(message)]; }
+  // La hora en segundos. La misma fecha llega escrita distinto según de dónde venga ("…T12:41:02.123Z" del Portal,
+  // "… 12:41:02.123+00" de la base): comparando el texto, el mismo mensaje salía dos veces (Juan, 16/12).
+  function segundo(value){
+    let s = String(value || '').trim();
+    if(/^\d{4}-\d{2}-\d{2} /.test(s)) s = s.replace(' ', 'T');
+    s = s.replace(/([+-]\d{2})$/, '$1:00');
+    const t = Date.parse(s);
+    return Number.isFinite(t) ? String(Math.floor(t / 1000)) : String(value || '');
+  }
   function key(message){
     const m = normalize(message);
-    return [role(m), m.fecha, m.mensaje, m.imagen_url || ''].join('|');
+    return [role(m), segundo(m.fecha), m.mensaje, m.imagen_url || ''].join('|');
   }
   // Textos que el sistema puso en boca del jugador: una solicitud sin mensaje se rellenaba con esto
   // y quedaba guardado en el hilo con origen USUARIO. El jugador nunca lo escribió (D-130).
@@ -2991,6 +3000,9 @@
   // NODO o un operador). Así se distingue de un vistazo lo que espera respuesta de lo que ya se contestó solo.
   function preview(message){
     const quien = role(message);
+    // El pedido que arma el asistente: en la lista va de qué se trata, no "Pido hablar con mi cajero. Tema: …".
+    const pedido = quien === 'USUARIO' ? resumenAsistente(message) : null;
+    if(pedido && pedido.tema) return '🙋 ' + pedido.tema.charAt(0).toUpperCase() + pedido.tema.slice(1) + (pedido.pide ? ' · ' + pedido.pide : '');
     const texto = visibleText(message).replace(/\[Botón: [^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
     if(quien === 'BOT') return '🤖 ' + texto;
     if(quien === 'OPERADOR' || quien === 'SISTEMA') return '↩ ' + texto;
@@ -3003,7 +3015,13 @@
     const text = String(message?.mensaje ?? message?.MENSAJE ?? '');
     if(!/^\s*Pido hablar con mi cajero/i.test(text)) return null;
     const tema = ((text.match(/Tema:\s*([^\n]+?)\.?\s*(?:\n|$)/i) || [])[1] || '').trim();
-    const out = { tema, eligio: '', operaciones: [], enCurso: '', resto: '' };
+    const out = { tema, eligio: '', operaciones: [], enCurso: '', quePaso: null, pide: '', clave: '', antes: '', ultimo: null, explicado: '', otroUsuario: '', resto: '' };
+    // "retiro de $20.000 del 26/12 10:12, no salió: tenía 0 fichas… · titular X · pedido 662151"
+    const hecho = valor => {
+      const partes = valor.split(' · ').map(x => x.trim()).filter(Boolean);
+      const pedido = ((partes.find(p => /^pedido\s+\d+$/i.test(p)) || '').match(/\d+/) || [''])[0];
+      return { texto: partes[0] || '', detalle: partes.slice(1).filter(p => !/^pedido\s+\d+$/i.test(p)), pedido, tipo: /^retiro/i.test(partes[0]) ? 'RETIRO' : /^carga/i.test(partes[0]) ? 'CARGA' : '' };
+    };
     const resto = [];
     text.split(/\n/).slice(1).forEach(linea => {
       const l = linea.trim();
@@ -3011,6 +3029,17 @@
       let m;
       if((m = l.match(/^·\s*Eligió:\s*(.+)$/i))) { out.eligio = m[1].trim(); return; }
       if((m = l.match(/^·\s*En curso:\s*(.+)$/i))) { out.enCurso = m[1].trim(); return; }
+      // Desde el 26/12: qué pasó, qué pide, qué hubo antes y qué ya se le explicó.
+      if((m = l.match(/^·\s*Qué pasó:\s*(.+)$/i))) { out.quePaso = hecho(m[1]); return; }
+      if((m = l.match(/^·\s*Lo último:\s*(.+)$/i))) { out.ultimo = hecho(m[1]); return; }
+      if((m = l.match(/^·\s*Clave:\s*(.+)$/i))) { out.clave = m[1].trim(); return; }
+      if((m = l.match(/^·\s*Antes:\s*(.+)$/i))) { out.antes = m[1].trim(); return; }
+      if((m = l.match(/^·\s*Ya le expliqué:\s*(.+)$/i))) { out.explicado = m[1].trim(); return; }
+      if((m = l.match(/^·\s*Pide:\s*(.+)$/i))) {
+        out.pide = m[1].trim();
+        out.otroUsuario = (out.pide.match(/entra con el usuario ([^\s<>:]{3,40}): ver si las fichas/i) || [])[1] || '';
+        return;
+      }
       if((m = l.match(/^·\s*(Última carga|Último retiro):\s*(.+)$/i))){
         const partes = m[2].split('·').map(x => x.trim()).filter(Boolean);
         const pedido = ((partes.find(p => /^pedido\s+\d+/i.test(p)) || '').match(/\d+/) || [''])[0];
@@ -3023,18 +3052,118 @@
     out.resto = resto.join(' ');
     return out;
   }
-  return Object.freeze({ role, normalize, author, className, key, isFiller, sinCopias, chatVigente, escritor, chatsDeLaConsulta, merge, visibleText, preview, resumenAsistente });
+  // Una conversación por jugador en la lista (Juan, 16 y 17/12: "el chat permanece igual", el mismo jugador dos veces).
+  // El Portal abre otra conversación cuando el jugador entra desde otro teléfono o borra los datos; el servidor
+  // cierra la anterior salvo que tenga un mensaje suyo sin contestar, y esa no puede perderse. Acá las abiertas
+  // del mismo jugador en la misma oficina son UNA fila: se ven todos los mensajes juntos y se le escribe a la más
+  // nueva, que es la que tiene el Portal. Las conversaciones del canal nuevo son las únicas que se juntan.
+  function unaPorJugador(tickets){
+    const out = [], posicion = new Map();
+    const cuando = v => { const t = Date.parse(String(v || '')); return Number.isFinite(t) ? t : 0; };
+    const idsDe = t => (Array.isArray(t._chatIds) && t._chatIds.length ? t._chatIds : [t._chatId]).map(String).filter(Boolean);
+    for(const t of tickets || []){
+      if(!t || t._beta !== true || t.cerrado){ out.push(t); continue; }
+      const k = String(t._betaPc || '') + '|' + upper(t.usuario);
+      if(!posicion.has(k)){ posicion.set(k, out.length); out.push(Object.assign({}, t, { _chatIds: idsDe(t) })); continue; }
+      const i = posicion.get(k), ya = out[i];
+      const nueva = Number(t._sesionId || 0) > Number(ya._sesionId || 0) ? t : ya;
+      const vieja = nueva === t ? ya : t;
+      const reciente = cuando(t.fecha) > cuando(ya.fecha) ? t : ya;
+      const items = [], vistos = new Set();
+      for(const s of (ya.items || []).concat(t.items || [])){
+        const id = String(s?.ID || s?.SOLICITUD_ID || s?.id || '');
+        if(id && vistos.has(id)) continue;
+        if(id) vistos.add(id);
+        items.push(s);
+      }
+      const unido = Object.assign({}, vieja, nueva, {
+        _chatIds: [...new Set([String(nueva._chatId || '')].concat(idsDe(nueva), idsDe(vieja)).filter(Boolean))],
+        fecha: reciente.fecha, mensaje: reciente.mensaje, last: reciente.last, thread: reciente.thread,
+        accepted: !!(ya.accepted || t.accepted),
+        items,
+        _legacyOwner: !!(ya._legacyOwner || t._legacyOwner),
+        masterId: nueva.masterId || vieja.masterId || null,
+        solicitudId: nueva.solicitudId || vieja.solicitudId || ''
+      });
+      const a = ya._unreadServidor, b = t._unreadServidor;
+      if(Number.isSafeInteger(a) || Number.isSafeInteger(b)) unido._unreadServidor = (Number.isSafeInteger(a) ? a : 0) + (Number.isSafeInteger(b) ? b : 0);
+      out[i] = unido;
+    }
+    return out;
+  }
+  return Object.freeze({ role, normalize, author, className, key, isFiller, sinCopias, chatVigente, escritor, chatsDeLaConsulta, merge, visibleText, preview, resumenAsistente, unaPorJugador });
 });
 (function(root, factory){
-  if(typeof module === 'object' && module.exports) module.exports = factory();
-  else root.NodoChatMetrics = factory();
-})(globalThis, function(){
+  if(typeof module === 'object' && module.exports) module.exports = factory(root);
+  else root.NodoChatMetrics = factory(root);
+})(globalThis, function(root){
   'use strict';
   const upper = value => String(value ?? '').trim().toUpperCase();
   const date = value => { const d = new Date(value || 0); return Number.isNaN(d.getTime()) ? 0 : d.getTime(); };
+  // Una conversación es un jugador en esta oficina (Juan, 16/12: el chat "no se comporta como tal"). La clave vieja
+  // llevaba la solicitud cabecera, que cambia cada vez que el jugador abre otra consulta desde el Portal: con cada
+  // consulta nueva se perdía lo leído y volvían a avisar todos sus mensajes juntos.
   function chatKey(ticket) {
-    const id = ticket?.masterId || ticket?.solicitudId || ticket?.usuario || 'chat';
-    return upper(ticket?.usuario || 'usuario') + '_' + String(id).replace(/[^A-Z0-9]/gi, '_');
+    return 'JUGADOR_' + upper(ticket?.usuario || 'usuario').replace(/[^A-Z0-9]/g, '_');
+  }
+  // La clave de antes de esta versión: USUARIO_<solicitud> (o USUARIO_USUARIO si no había solicitud). Devuelve de qué
+  // jugador puede ser. "ANA_1_ANA_1" sirve para los dos casos: por eso son hasta dos.
+  function jugadoresDeClaveVieja(key) {
+    const k = String(key || ''), i = k.lastIndexOf('_'), m = (k.length - 1) / 2, de = [];
+    if(i >= 0 && /^[0-9]+$/.test(k.slice(i + 1))) de.push(k.slice(0, i));
+    if(k[m] === '_' && k.slice(m + 1) === k.slice(0, m).replace(/[^A-Z0-9]/g, '_')) de.push(k.slice(0, m));
+    return de;
+  }
+  function esClaveVieja(key, ticket) {
+    return jugadoresDeClaveVieja(key).includes(upper(ticket?.usuario || 'usuario'));
+  }
+  // Las marcas viejas, juntas por jugador una sola vez por lectura. Hay una por consulta y no se borran: una PC que
+  // trabaja hace meses tiene miles. Recorrerlas todas por cada chat de la lista trabó P4 de a segundos, cada 4
+  // segundos (26/12, desde la versión del 16/12).
+  const viejas = new WeakMap();
+  function marcasViejas(marks) {
+    let porJugador = viejas.get(marks);
+    if(porJugador) return porJugador;
+    porJugador = new Map();
+    for(const k of Object.keys(marks)) {
+      const t = date(marks[k]);
+      for(const u of jugadoresDeClaveVieja(k)) if(t > (porJugador.get(u) || 0)) porJugador.set(u, t);
+    }
+    viejas.set(marks, porJugador);
+    return porJugador;
+  }
+  // Hasta cuándo leyó esta PC. Lo leído con la clave vieja sigue valiendo: se toma lo más nuevo de las dos.
+  function readMark(ticket, marks) {
+    if(!marks) return 0;
+    return Math.max(date(marks[chatKey(ticket)]), marcasViejas(marks).get(upper(ticket?.usuario || 'usuario')) || 0);
+  }
+  // Borra las marcas viejas de este jugador, si tiene. Dice si borró algo.
+  function olvidarViejas(ticket, marks) {
+    if(!marcasViejas(marks).has(upper(ticket?.usuario || 'usuario'))) return false;
+    for(const k of Object.keys(marks)) if(esClaveVieja(k, ticket)) delete marks[k];
+    viejas.delete(marks);
+    return true;
+  }
+  // Lo que el chat guarda en la PC (marcas de leído, avisados, aceptados, cerrados). Se vuelve a interpretar sólo si
+  // cambió: antes se releía entero por cada chat de la lista, 147 MB cada 20 segundos en P4.
+  // Devuelve siempre el mismo objeto: quien lo cambia, lo guarda con `guardar`.
+  const memoria = new Map();
+  function leerGuardado(clave, almacen = root.localStorage) {
+    let texto = null;
+    try { texto = almacen.getItem(clave); } catch(_) {}
+    const antes = memoria.get(clave);
+    if(antes && antes.texto === texto) return antes.valor;
+    let valor = null;
+    try { valor = JSON.parse(texto); } catch(_) {}
+    if(!valor || typeof valor !== 'object') valor = {};
+    memoria.set(clave, { texto, valor });
+    return valor;
+  }
+  function guardar(clave, valor, almacen = root.localStorage) {
+    viejas.delete(valor);
+    const texto = JSON.stringify(valor);
+    almacen.setItem(clave, texto);
+    memoria.set(clave, { texto, valor });
   }
   // Contrato legacy: una respuesta OPERADOR también corta los pendientes locales.
   // No acredita un recibo remoto de visto. La beta puede entregar el total ya resuelto.
@@ -3045,7 +3174,7 @@
     return a === true || a === 'true';
   }
   function readCutoff(ticket, marks = {}) {
-    let cutoff = date(marks?.[chatKey(ticket)]);
+    let cutoff = readMark(ticket, marks);
     for(const message of ticket?.thread || []) {
       if(upper(message.origen) === 'OPERADOR' && !automatico(message)) cutoff = Math.max(cutoff, date(message.fecha));
     }
@@ -3091,7 +3220,7 @@
     }
     return { read, stableTotal };
   }
-  return { create, snapshot, chatKey, readCutoff, unreadForTicket };
+  return { create, snapshot, chatKey, esClaveVieja, olvidarViejas, readMark, readCutoff, unreadForTicket, leerGuardado, guardar };
 });
 (function(root, factory){
   if(typeof module === 'object' && module.exports) module.exports = { create: factory };
@@ -3350,4 +3479,142 @@
     count: chatId=>counters.get(String(chatId)), total:()=>scope===pc()?overview?.unread_total:undefined,
     legacyDiagnostic:chatId=>{checkScope();const value=legacyCoverage.get(String(chatId));return value?{...value}:null;},
     retry:()=>{retries.clear();lastTry=0;void flushVisible();}, identity});
+});
+/* El cuadro donde se contesta: uno por conversación.
+
+   Juan, 26/12: "acabo de mandar un comprobante que se quedó pegado de otro chat". La foto vivía en variables sueltas
+   de la página, sin decir de quién era. Cada Ctrl+V la subía dos veces; la segunda subida terminaba después de mandar,
+   quedaba guardada sin verse y salía con el próximo mensaje, a quien fuera. Desde el 3/12 pasó ocho veces.
+
+   El modelo es el de Chatwoot (ReplyBox.vue): al pasar a otra conversación el texto a medio escribir se guarda con la
+   suya (switchDraftContext) y la foto sin mandar se suelta (resetRecorderAndClearAttachments). Acá, además, la foto es
+   un objeto con dueño: su subida se guarda en ella, así que lo que termina tarde no puede salir en otro mensaje. */
+(function(root, factory){
+  if(typeof module === 'object' && module.exports) module.exports = factory();
+  else root.NodoCuadroRespuesta = factory();
+})(globalThis, function(){
+  'use strict';
+  const TOPE_BORRADORES = 60, CAJAS = ['chatInput', 'v15ChatInput'];   // el chat y su versión compacta
+  const conTope = (promesa, ms) => new Promise((bien, mal) => {
+    const t = setTimeout(() => mal(new Error('TARDA_DEMASIADO')), ms);
+    Promise.resolve(promesa).then(v => { clearTimeout(t); bien(v); }, e => { clearTimeout(t); mal(e); });
+  });
+
+  // conversación: { clave, ids, quien }. `clave` es la oficina y el jugador; `ids`, sus chats. Un jugador que cambia
+  // de nombre al vincularlo sigue siendo la misma conversación si comparte un chat.
+  function misma(a, b){
+    if(!a || !b) return false;
+    return a.clave === b.clave || (a.ids || []).some(id => (b.ids || []).includes(id));
+  }
+
+  function crear({ doc, achicar, subir, avisar = () => {}, ajustar = () => {}, topeAchicar = 15000, topeSubida = 20000 }){
+    let actual = null, foto = null;
+    const borradores = new Map();
+    const el = id => doc.getElementById(id);
+    const caja = id => el(id === CAJAS[1] ? id : CAJAS[0]) || el(CAJAS[1]);
+    const leer = () => CAJAS.map(id => String(el(id)?.value || ''));
+
+    function escribir(c, texto){
+      if(!c || c.value === texto) return;
+      c.value = texto;
+      ajustar(c);
+    }
+    function guardar(conv, textos){
+      borradores.delete(conv.clave);
+      if(!textos.some(t => t.trim())) return;
+      borradores.set(conv.clave, textos);
+      while(borradores.size > TOPE_BORRADORES) borradores.delete(borradores.keys().next().value);
+    }
+    function pintar(){
+      const zona = el('chatPreview'), img = el('chatPreviewImg');
+      if(!zona) return;
+      zona.classList[foto ? 'add' : 'remove']('show');
+      if(img){
+        if(foto && foto.base64) img.src = foto.base64; else img.removeAttribute('src');
+      }
+      const titulo = el('chatPreviewTitulo'), bajo = el('chatPreviewTexto');
+      if(titulo) titulo.textContent = foto ? 'Foto para ' + (actual?.quien || 'este jugador') : '';
+      if(bajo) bajo.textContent = !foto ? '' : foto.base64 ? 'Se manda con el mensaje' : 'Preparándola…';
+    }
+    // Sin esto, elegir dos veces el mismo archivo no avisa la segunda.
+    function vaciarArchivo(){ const a = el('chatFile'); if(a) a.value = ''; }
+    // Suelta la foto que estaba por mandarse. Lo que siga subiendo queda en ese objeto y no vuelve.
+    function soltar(){
+      if(foto) foto.suelta = true;
+      foto = null;
+      vaciarArchivo();
+      pintar();
+    }
+
+    // Se llama cada vez que se dibuja una conversación, y otra vez antes de mandar. Sin conversación: null.
+    function abrir(conv){
+      if(misma(actual, conv)){
+        const otroNombre = actual.quien !== conv.quien;
+        actual = conv;
+        if(foto && otroNombre) pintar();
+        return false;
+      }
+      if(!actual && !conv) return false;
+      const antes = actual, quedaba = !!foto;
+      if(antes) guardar(antes, leer());
+      actual = conv || null;
+      if(quedaba) soltar();
+      const suyo = conv && borradores.get(conv.clave);
+      if(antes || suyo) CAJAS.forEach((id, i) => escribir(el(id), suyo ? suyo[i] : ''));
+      if(quedaba) avisar('La foto que pegaste para ' + antes.quien + ' no se mandó.', 'yellow');
+      return true;
+    }
+
+    function adjuntar(file){
+      if(!actual){ avisar('Abrí la conversación y pegá la foto de nuevo.', 'yellow'); return null; }
+      if(!file || !/^image\//.test(String(file.type || ''))){ avisar('Eso no es una imagen.', 'yellow'); return null; }
+      soltar();
+      const f = { de: actual, base64: '', url: '', suelta: false };
+      f.lista = conTope(achicar(file), topeAchicar).then(b64 => {
+        if(!b64) throw new Error('IMAGEN_ILEGIBLE');
+        f.base64 = b64;
+        if(f === foto) pintar();
+        return b64;
+      });
+      f.lista.catch(() => {
+        if(f !== foto) return;
+        soltar();
+        avisar('No se pudo leer esa imagen. Probá pegarla de nuevo.', 'red');
+      });
+      // Se sube mientras el operador escribe. Si la subida falla, el mensaje lleva la foto adentro.
+      f.subida = f.lista.then(b64 => f.suelta ? '' : conTope(subir(b64), topeSubida)).then(url => { f.url = url || ''; }, () => {});
+      foto = f;
+      pintar();
+      return f;
+    }
+
+    // Lo que se va a mandar. Desde acá el cuadro queda vacío: un segundo Enter no manda nada.
+    function tomar(id){
+      const c = caja(id), texto = String(c?.value || '').trim(), f = foto;
+      escribir(c, '');
+      if(f){
+        foto = null;
+        vaciarArchivo();
+        pintar();
+      }
+      return { texto, foto: f };
+    }
+    // La dirección de una foto ya tomada. Falla sólo si la imagen no se pudo leer.
+    async function direccion(f){
+      await f.lista;
+      await f.subida;
+      return f.url || f.base64;
+    }
+    // Lo que no salió vuelve a su conversación, no a la que esté abierta.
+    function devolver(conv, texto){
+      if(!texto) return;
+      const junto = hay => [texto, String(hay || '').trim()].filter(Boolean).join('\n');
+      if(misma(actual, conv)){ const c = caja(); escribir(c, junto(c?.value)); return; }
+      const [suyo, compacto] = borradores.get(conv.clave) || ['', ''];
+      guardar(conv, [junto(suyo), compacto]);
+    }
+
+    return { abrir, adjuntar, soltar, tomar, direccion, devolver, abierta: () => actual, hayFoto: () => !!foto };
+  }
+  return { crear, misma };
 });

@@ -7,7 +7,10 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const PORTAL=fs.readFileSync(path.join(__dirname,'..','Portal'),'utf8');
-const GUIDE=PORTAL.slice(PORTAL.indexOf('// ── Asistente del chat'),PORTAL.indexOf('// ── Push PWA'));
+const entreMarcas=(ini,fin)=>{const i=PORTAL.indexOf(ini),j=PORTAL.indexOf(fin,i);assert.ok(i>=0&&j>i,'está '+ini);return PORTAL.slice(i,j);};
+const GUIDE=entreMarcas('// ── Asistente del chat','// ── Push PWA');
+// Lo que entiende un rechazo y lo que recuerda la clave viven afuera del asistente: corren los de verdad.
+const CASO=entreMarcas('// ── Por qué no salió','// ── Motivo del rechazo anterior'),CLAVE=entreMarcas('// ── Cuándo cambió la clave','// ── Cargar (pantalla) ───');
 function source(name){
   const match=new RegExp('(?:async )?function '+name+'\\(').exec(PORTAL);
   assert.ok(match,'existe '+name);
@@ -73,10 +76,10 @@ function harness(options={}){
     escMsg:s=>String(s??''),
     addMsg(text,role,img,meta){messages.push({text,role,img,meta});const n=node();n.className='msg '+role+(meta?.local?' guide-local':'');ctx.chatAgregar(n);return n;},
     chatAgregar(n){const host=elements.get('messages'),accion=elements.get('guiaAccion');if(accion&&accion.parentNode===host)host.insertBefore(n,accion);else host.appendChild(n);},
-    scrollChat(){},toast(){},haptic(){},startChatPoll(){},startPortalThreadPoll(){},startEstadoPoll(){},subscribePush(){},renderHome(){},_marcarToque(){},clearComposerImage(){ctx.state.composerImage=null;},
+    scrollChat(){},toast(t){ctx.avisado=t;},haptic(){},avisosHistorial(){},toggleWidget(abre){navigation.push(abre?'abre':'cierra');},startChatPoll(){},startPortalThreadPoll(){},startEstadoPoll(){},subscribePush(){},renderHome(){},_marcarToque(){},clearComposerImage(){ctx.state.composerImage=null;},
     goHome(){navigation.push('home');},goEstado(){navigation.push('estado');},goChat(){ctx.guiaMostrar();},
     _money:v=>'$'+Number(v).toLocaleString('es-AR'),_minCarga:()=>1000,_minRetiro:()=>5000,_fechaCorta:()=>'01/11 14:32',_fmtRestante:()=>'3h',_titularPrevio:()=>'',
-    _jsonDe:v=>v,solicitudIdValido:()=>378404,retiroCooldownRestanteMs:()=>options.cooldown||0,
+    CLAVE_EN_CURSO_MS:30*60*1000,_jsonDe:v=>v,solicitudIdValido:()=>378404,retiroCooldownRestanteMs:()=>options.cooldown||0,
     validarTitular:()=>options.titularMalo||'',
     async revisarTitularCarga(){return options.titularMalo?{aviso:options.titularMalo}:null;},
     async cargarResumenHistorial(){return options.historial?options.historial():{ok:true,rows:options.rows||[]};},
@@ -106,9 +109,9 @@ function harness(options={}){
     billeteraPayloadPlano:()=>({}),_marcaDeTiempo:()=>({}),location:{host:'portal.test'},
     CLAVES_CHAT:['bet300_chat_id','bet300_chat_token'],_borrar(claves){claves.forEach(k=>storage.delete(k));}
   };
-  vm.createContext(ctx);vm.runInContext(GUIDE,ctx);
+  vm.createContext(ctx);vm.runInContext(CASO,ctx);vm.runInContext(CLAVE,ctx);vm.runInContext(GUIDE,ctx);
   vm.runInContext('guiaPausaMs=0',ctx);
-  for(const name of ['chatMessageRole','chatHelpMessage','sendFreeMessage','mostrarMensajePropio','estadoNormalizado','_tomarEnvio','_soltarEnvio','_restaurarBoton','tieneSolicitudPendiente','chatCerradoEnServidor','olvidarChatCerrado'])vm.runInContext(source(name),ctx);
+  for(const name of ['chatMessageRole','chatHelpMessage','sendFreeMessage','mostrarMensajePropio','estadoNormalizado','_tomarEnvio','_soltarEnvio','_restaurarBoton','tieneSolicitudPendiente','chatCerradoEnServidor','olvidarChatCerrado','claveEnCurso','claveDelMensaje','datosAltaDelMensaje'])vm.runInContext(source(name),ctx);
   vm.runInContext(source('_esRpcInexistente'),ctx);
   vm.runInContext(source('_retiroRpcInexistente'),ctx);
   vm.runInContext(source('_consultarRetiroProtocolo'),ctx);
@@ -195,8 +198,10 @@ test('sin usuario, pedir una persona pide los datos ACÁ y el pedido sale: nunca
   h.campo('guiaUsuario','prueba1');h.campo('guiaTelefono','1134567890');
   await h.ctx.guiaEnviarIngreso();
   await new Promise(r=>setTimeout(r,5));
+  assert.equal(h.sent.length,0,'primero, por qué tema');assert.ok(h.dijo('¿Por qué tema es?'));
+  await h.tocar('Una carga');
   assert.equal(h.sent.length,1,'el pedido salió');
-  assert.ok(h.sent[0].text.startsWith('Pido hablar con mi cajero.'));
+  assert.ok(h.sent[0].text.startsWith('Pido hablar con mi cajero.\nTema: una carga.'),h.sent[0].text);
   assert.ok(h.dijo('Te paso con tu cajero'));
 });
 test('los datos mal escritos se corrigen en la misma ficha y no se pierde lo que venía haciendo',async()=>{
@@ -305,17 +310,17 @@ test('pedir una persona manda un mensaje claro, con el tema, y dos toques no lo 
   await new Promise(r=>setTimeout(r,5));
   assert.equal(h.sent.length,1);
   assert.ok(h.sent[0].text.startsWith('Pido hablar con mi cajero.\nTema: no consigo entrar a mi cuenta.'),h.sent[0].text);
-  assert.match(h.sent[0].text,/Resumen del asistente:\n· Eligió: el acceso a mi cuenta › no consigo entrar a mi cuenta/,'a la persona le llega lo que eligió');
+  assert.match(h.sent[0].text,/Resumen del asistente:\n· Pide: entrar a su cuenta: ya probó y sigue afuera\n· Clave: sin cambios anotados en este teléfono$/,'a la persona le llega qué hacer, no el camino de toques');
   suelta();await primero;
   assert.ok(h.del('user').some(t=>t.startsWith('Pido hablar')),'el jugador ve lo mismo que el operador');
   assert.ok(!h.opciones().some(o=>/persona/.test(o)),'ya está pedido: no se ofrece de nuevo');
 });
 test('repetir EXACTAMENTE el mismo pedido enseguida no lo manda dos veces, y lo tocado queda escrito',async()=>{
   const h=abierto();
-  await h.tocar('Hablar con mi cajero');
+  await h.tocar('Hablar con mi cajero');await h.tocar('Que me escriba igual');
   await h.tocar('Otra consulta');
   assert.ok(h.opciones().some(o=>/cajero/.test(o)),'la salida al cajero está siempre');
-  await h.tocar('Hablar con mi cajero');
+  await h.tocar('Hablar con mi cajero');await h.tocar('Que me escriba igual');
   assert.equal(h.sent.length,1);
   assert.ok(h.dijo('Tu pedido ya le llegó a tu cajero'));
   assert.ok(h.del('user').includes('👤 Hablar con mi cajero'),'el toque no desaparece');
@@ -324,7 +329,7 @@ test('repetir EXACTAMENTE el mismo pedido enseguida no lo manda dos veces, y lo 
 // salía «Ya le avisé» y a NODO no llegaba nada.
 test('un pedido con OTRO tema siempre llega, aunque recién haya avisado a una persona',async()=>{
   const h=abierto();
-  await h.tocar('Hablar con mi cajero');
+  await h.tocar('Hablar con mi cajero');await h.tocar('Que me escriba igual');
   await h.tocar('Otra consulta');await h.tocar('Entrar a mi cuenta');await h.tocar('No me deja entrar igual');
   assert.equal(h.sent.length,2,'llega');
   assert.ok(h.sent[1].text.startsWith('Pido hablar con mi cajero.\nTema: no consigo entrar a mi cuenta.'),h.sent[1].text);
@@ -347,28 +352,29 @@ test('esperando la validación no se le ofrece nada que no sirva',async()=>{
 });
 test('si el operador contestó o el chat se cerró, el mismo pedido vuelve a salir',async()=>{
   const contesto=abierto();
-  await contesto.tocar('Hablar con mi cajero');
+  await contesto.tocar('Hablar con mi cajero');await contesto.tocar('Un retiro');
   contesto.ctx.guiaCederAPersona(new Date().toISOString());
-  await contesto.tocar('Ver opciones');await contesto.tocar('Hablar con mi cajero');
+  await contesto.tocar('Ver opciones');await contesto.tocar('Hablar con mi cajero');await contesto.tocar('Un retiro');
   assert.equal(contesto.sent.length,2,'contestó: vuelve a salir');
   const cerrado=abierto({state:{chatId:'55',chatToken:'tok'}});
-  await cerrado.tocar('Hablar con mi cajero');
+  await cerrado.tocar('Hablar con mi cajero');await cerrado.tocar('Un retiro');
   cerrado.ctx.state.chatId='';cerrado.ctx.state.chatToken='';
-  await cerrado.tocar('Otra consulta');await cerrado.tocar('Hablar con mi cajero');
+  await cerrado.tocar('Otra consulta');await cerrado.tocar('Hablar con mi cajero');await cerrado.tocar('Un retiro');
   assert.equal(cerrado.sent.length,2,'se cerró: vuelve a salir');
 });
 test('pasados unos minutos, el mismo pedido sin respuesta vuelve a salir',async()=>{
   const h=abierto();
-  await h.tocar('Hablar con mi cajero');
+  await h.tocar('Hablar con mi cajero');await h.tocar('Un bono');
   h.ctx.guiaCargar().pedido.at=Date.now()-6*60*1000;
-  await h.tocar('Otra consulta');await h.tocar('Hablar con mi cajero');
+  await h.tocar('Otra consulta');await h.tocar('Hablar con mi cajero');await h.tocar('Un bono');
   assert.equal(h.sent.length,2);
 });
 test('si falla el envío lo dice UNA vez, no apila carteles, y probar de nuevo manda de verdad',async()=>{
   let falla=true,intentos=0;
   const h=abierto({send:async()=>{intentos++;return falla?{ok:false,error:'Sin conexión'}:{ok:true,message_id:9,chat_id:'7'};}});
-  const antes=h.messages.length;
   await h.tocar('Hablar con mi cajero');
+  const antes=h.messages.length+1;   // el toque de abajo queda escrito
+  await h.tocar('Que me escriba igual');
   assert.equal(intentos,1);assert.equal(h.messages.length,antes,'sin globos repetidos');
   assert.match(h.elements.get('guiaAccion').innerHTML,/No pude mandarlo/);
   await h.tocar('Probar de nuevo');
@@ -409,21 +415,23 @@ test('ningún texto que manda el asistente activa el bot del servidor',()=>{
 });
 
 // ── Lo que el sistema ya sabe ────────────────────────────────────────────────
-test('transferí y no apareció: con una en la fila dice cuál es y ofrece el comprobante',async()=>{
+test('transferí y no apareció: con una en la fila dice cuál es y no pide el comprobante',async()=>{
   const h=abierto({rows:[CARGA_PENDIENTE]});
   await h.tocar('Una carga');await h.tocar('Transferí y no me apareció');
   const cartel=h.elements.get('guiaAccion').innerHTML;
   assert.match(cartel,/5\.000/,'el monto que subió, en el cartel');
   assert.match(cartel,/está en la fila/);assert.match(cartel,/La están revisando/);
   assert.match(cartel,/#378404/,'el número de pedido');
-  assert.ok(h.dijo('Mandá el comprobante para que tu cajero revise la carga.'),'el texto que pidió Juan');
-  assert.ok(h.elements.get('guiaArchivo'),'el cartel de subir el comprobante');
+  assert.ok(h.dijo('Tu cajero la está buscando'));assert.ok(!h.elements.get('guiaArchivo'),'el comprobante no se pide más (24/12)');
+  assert.ok(h.opciones().some(o=>o.includes('Ya la hice')));
 });
 test('transferí y no apareció: rechazada muestra el motivo real',async()=>{
   const h=abierto({rows:[{tipo:'CARGA',estado:'RECHAZADA',monto:3000,fecha:new Date().toISOString(),motivo:'No nos llegó la transferencia',solicitud_id:7}]});
   await h.tocar('Una carga');await h.tocar('Transferí y no me apareció');
   const cartel=h.elements.get('guiaAccion').innerHTML;
-  assert.match(cartel,/No nos llegó la transferencia/,'el motivo, en el cartel');
+  assert.match(cartel,/No encontramos tu transferencia/,'el motivo, en el cartel y en criollo');
+  assert.ok(h.dijo('Buscamos tu transferencia y no la encontramos en nuestra cuenta'));
+  assert.ok(h.dijo('Tu cajero escribió: “No nos llegó la transferencia”'),'y lo que escribió a mano');
   assert.match(cartel,/Rechazada/);assert.ok(h.elements.get('guiaArchivo'));
 });
 // Juan, 15/11: "le entregas un desplegable con cargas a reclamar". Cinco cargas de $5.000 son cinco
@@ -441,19 +449,19 @@ test('con varias cargas en juego le pregunta cuál, y contesta por la que elige'
   for(const monto of ['5.000','7.000','9.000'])assert.ok(elegir.includes(monto),monto);
   assert.match(elegir,/Acreditada/,'cada opción dice cómo quedó');
   assert.ok(!h.elements.get('guiaArchivo'),'todavía no le pide el comprobante');
-  // Elige la segunda: el cartel y el comprobante son de ESA.
+  // Elige la segunda: el cartel es de ESA.
   h.elements.get('guiaCual').value='1';
   await h.ctx.guiaCargaElegida();
   const cartel=h.elements.get('guiaAccion').innerHTML;
   assert.match(cartel,/7\.000/);assert.ok(!cartel.includes('5.000'),'no mezcla con la otra');
-  assert.match(cartel,/#22/);assert.ok(h.elements.get('guiaArchivo'));
+  assert.match(cartel,/#22/);
   assert.ok(h.del('user').some(t=>/7\.000/.test(t)),'queda escrito cuál eligió');
 });
 // Con una sola no le pregunta nada: contesta derecho.
 test('con una sola carga no aparece el desplegable',async()=>{
   const h=abierto({rows:[CARGA_PENDIENTE]});
   await h.tocar('Una carga');await h.tocar('Transferí y no me apareció');
-  assert.ok(!h.elements.get('guiaCual'));assert.ok(h.elements.get('guiaArchivo'));
+  assert.ok(!h.elements.get('guiaCual'));assert.match(h.elements.get('guiaAccion').innerHTML,/#378404/);
 });
 test('transferí y no apareció: sin nada le da la ficha ahí mismo',async()=>{
   const h=abierto({rows:[]});
@@ -491,29 +499,39 @@ test('último retiro: cuenta real, a qué cuenta y cómo quedó, con salida si n
   assert.ok(h.dijo('terminada en 6269'));assert.ok(h.dijo('Titular Prueba'));assert.ok(h.dijo('pagado'));
   await h.tocar('Ese no lo pedí yo');
   assert.ok(h.sent[0].text.startsWith('Pido hablar con mi cajero.\nTema: un retiro que no reconozco.'),h.sent[0].text);
-  assert.match(h.sent[0].text,/· Eligió: un retiro › un retiro que no reconozco/);
-  assert.match(h.sent[0].text,/· Último retiro: \$50\.000 · 01\/11 14:32 · pagado/,'y lo que el sistema sabe de ese retiro');
-  assert.ok(h.dijo('Ya le mandé lo que hablamos'));
+  assert.match(h.sent[0].text,/· Qué pasó: retiro de \$50\.000 del 01\/11 14:32, figura pagado · titular Titular Prueba · cobra en la cuenta terminada en 6269\n/,'lo que el sistema sabe de ese retiro');
+  assert.match(h.sent[0].text,/· Pide: dice que ese retiro no es suyo: ver quién lo hizo/);
+  assert.ok(h.dijo('Ya le mandé esos datos'));
 });
 // 13/11 (Juan): "al querer hablar con una persona el sistema devuelve que ya deja la información... no hace
 // un resumen en base a lo seleccionado". El resumen viaja en el mismo mensaje; sin nada que resumir, no se promete.
-test('pedir una persona sin haber elegido nada no promete un resumen que no viaja',async()=>{
+// 26/12: siete de cada diez pedidos llegaban como "una consulta" y se contestaban menos. Ahora pregunta el tema.
+test('pedir una persona sin haber elegido nada: pregunta el tema con un toque, y si no quiere sale igual sin prometer un resumen',async()=>{
   const h=abierto();
   await h.tocar('Hablar con mi cajero');
+  assert.equal(h.sent.length,0);
+  assert.ok(h.del('user').includes('👤 Hablar con mi cajero'));
+  assert.deepEqual(h.opciones().slice(0,6),['💰 Una carga','🏧 Un retiro','🔑 Entrar a mi cuenta','🎁 Un bono','✍️ Otra cosa','Que me escriba igual']);
+  await h.tocar('Que me escriba igual');
   assert.equal(h.sent[0].text,'Pido hablar con mi cajero.\nTema: una consulta.');
-  assert.ok(!h.dijo('Ya le mandé lo que hablamos'));assert.ok(h.dijo('Te paso con tu cajero'));
+  assert.ok(!h.dijo('Ya le mandé esos datos'));assert.ok(h.dijo('Te paso con tu cajero'));
 });
 test('el resumen que acompaña el pedido a una persona tampoco activa el bot del servidor',()=>{
-  const h=harness();
-  const temas=vm.runInContext('Object.values(GUIA_TEMAS)',h.ctx);
-  const filas=estado=>[{tipo:'CARGA',estado,monto:5000,fecha:'2026-11-01T14:32:00Z',solicitud_id:378404},{tipo:'RETIRO',estado,monto:50000,fecha:'2026-11-01T14:32:00Z',solicitud_id:378405}];
+  const h=harness({state:{usuario:'pruebaxx'}});
+  const temas=vm.runInContext('Object.values(GUIA_TEMAS)',h.ctx),explicado=vm.runInContext('Object.values(GUIA_EXPLICADO)',h.ctx);
+  const ahora=new Date().toISOString();
+  // Textos como los que escriben de verdad: ninguno se copia, porque el bot contesta si lee "todavía", "rechazado" o "ya se cargó".
+  const motivos=['','Sin fichas para retirar (saldo ARS 0.00, confirmado x2)','Revisamos tu usuario pruebaxx y tiene 9.000 fichas. Pediste $50.000.','todavia no pasaron las 24hs de su ultimo retiro','puede retirar a las 23:59',
+    'alias invalido, coloque cbu','reincidente','no nos llegó, sigue demorado','Comprobante repetido / ya usado.','ya se cargo','fue cargado','rechazado por saldo'];
   let probados=0;
-  for(const estado of ['PENDIENTE','EN_PROCESO','ACREDITADA','PAGADA','RECHAZADA','CANCELADA','ERROR'])for(const a of temas)for(const b of temas)for(const curso of ['','carga nº 378404','retiro nº 378405','cambio_clave nº 1']){
-    h.ctx.__r={tema:b,camino:[a,b],rows:filas(estado),curso};
-    const t=vm.runInContext('guiaTextoPersona(__r.tema)+guiaResumenPersona(__r.tema,__r.camino,__r.rows,__r.curso)',h.ctx);
+  for(const estado of ['PENDIENTE','EN_PROCESO','ACREDITADA','PAGADA','RECHAZADA','CANCELADA','ERROR'])for(const motivo of motivos)for(const tema of temas)for(const r of [null,0,1])for(const enCurso of ['','carga nº 378404','cambio_clave nº 1']){
+    const filas=[{tipo:'RETIRO',estado,monto:50000,fecha:ahora,solicitud_id:378405,motivo,billetera:'todavia.no.cargue',titular:'Neo Demora'},{tipo:'CARGA',estado,monto:5000,fecha:ahora,solicitud_id:378404,motivo,billetera:'alias.demo',titular:'Neo Test'},
+      {tipo:'RETIRO',estado:'PAGADA',monto:7000,fecha:ahora,solicitud_id:5},{tipo:'CARGA',estado:'ACREDITADA',monto:7000,fecha:ahora,solicitud_id:6}];
+    h.ctx.__r={tema,filas,x:{r:r===null?null:filas[r],explicado:explicado[probados%explicado.length],enCurso,enCursoId:enCurso?378404:null}};
+    const t=vm.runInContext('guiaTextoPersona(__r.tema)+guiaResumenPersona(__r.tema,__r.filas,__r.x)',h.ctx);
     assert.ok(!elBotContesta(t),t);probados++;
   }
-  assert.ok(probados>3000);
+  assert.ok(probados>5000);
 });
 test('pedí y no me pagaron: un retiro parcial dice cuánto se pagó y cuánto falta',async()=>{
   const h=abierto({rows:[{tipo:'RETIRO',estado:'EN_PROCESO',monto:50000,monto_a_pagar:50000,pagado:20000,fecha:new Date().toISOString()}]});
@@ -526,15 +544,16 @@ test('sin retiros lo dice sin afirmar más de lo que sabe',async()=>{
   assert.ok(h.dijo('en los últimos 7 días'));
 });
 test('retiro beta pendiente: la autoayuda explica la verificación única y no pide otro retiro',async()=>{
-  const h=abierto({rpc:retiroV1Rpc({id:378406,estado:'EN_REVISION',estado_validacion:'PENDIENTE',monto:20000,
-    creada_at:new Date().toISOString(),actualizada_at:new Date().toISOString()})});
+  const hoy=new Date().toISOString();
+  const h=abierto({rows:[{tipo:'RETIRO',estado:'PENDIENTE',monto:20000,fecha:hoy,solicitud_id:378406}],rpc:retiroV1Rpc({id:378406,estado:'EN_REVISION',estado_validacion:'PENDIENTE',monto:20000,
+    creada_at:hoy,actualizada_at:hoy})});
   await h.tocar('Un retiro');await h.tocar('Pedí y no me pagaron');
-  assert.ok(h.dijo('verificación de titularidad con el banco'));
-  assert.ok(h.dijo('Es por única vez para esta cuenta'));
+  assert.ok(h.dijo('está en revisión. Es la primera vez que cobrás en esta cuenta: tu cajero confirma que esté a tu nombre'));
+  assert.ok(!h.dijo('banco'),'no hay ningún banco verificando');
   assert.ok(!h.elements.get('guiaMonto'),'no crea un segundo retiro mientras se valida');
 });
 test('retiro beta rechazado, en una oficina con el switch del DNI prendido: ofrece corregir y vuelve a pedir DNI',async()=>{
-  const h=abierto({rpc:retiroV1Rpc({id:378407,estado:'RECHAZADA',estado_validacion:'RECHAZADO',codigo:'DNI_MISMATCH',monto:20000,
+  const h=abierto({rows:[{tipo:'RETIRO',estado:'RECHAZADA',monto:20000,fecha:new Date().toISOString(),solicitud_id:378407}],rpc:retiroV1Rpc({id:378407,estado:'RECHAZADA',estado_validacion:'RECHAZADO',codigo:'DNI_MISMATCH',monto:20000,
     creada_at:new Date().toISOString(),actualizada_at:new Date().toISOString()},null,true),datosRetiro:{beta:true,validado:false}});
   await h.tocar('Un retiro');await h.tocar('Pedí y no me pagaron');
   assert.ok(h.dijo('el DNI rechazado no se puede volver a enviar'));
@@ -554,8 +573,8 @@ test('ficha de carga: todo en el chat, sale por la misma función que la pantall
   assert.deepEqual(h.creadas,[{tipo:'CARGA',u:'ana',m:'5000',t:'Neo Test'}]);
   assert.equal(h.vueltas.length,1);
   for(const dato of ['$5.000','alias.demo','Titular Demo','Neo Test','#378404'])assert.ok(h.vueltas[0].includes(dato),dato);
-  assert.ok(h.opciones().some(o=>o.includes('Subir el comprobante')));
-  assert.ok(h.dijo('Mandá el comprobante para que tu cajero revise la carga.'));
+  assert.ok(h.opciones().some(o=>o.includes('Ya la hice')));
+  assert.ok(!h.dijo('comprobante'));
   assert.ok(!h.del('guide').some(t=>t.includes('Apenas la veamos')),'el ticket ya lo dice: no se repite');
   assert.deepEqual(h.navigation,[],'no lo saca del chat');
 });
@@ -587,11 +606,11 @@ test('si el servidor no toma la carga, los datos siguen ahí para reintentar',as
   assert.equal(h.elements.get('guiaEnviar').disabled,false,'el botón no queda trabado');
 });
 // Juan, 16/11: "aparecen los botones de acción cuando no deberían". Con algo en curso el menú no ofrece
-// otra operación: sólo ver cómo va y, en una carga, subir el comprobante.
+// otra operación: sólo ver cómo va y, en una carga, decir que ya la hizo.
 test('con una solicitud en revisión no ofrece otra ficha',async()=>{
   const h=abierto({enCurso:true,state:{pendingTipo:'CARGA',solicitudId:'378404'}});
   assert.ok(h.dijo('está revisando tu carga'));assert.ok(!h.dijo('Es automático'),'sin el saludo de "resuelvo cargas y retiros"');
-  assert.deepEqual(h.opciones(),['📎 Subir el comprobante','¿Cómo va mi carga?']);
+  assert.deepEqual(h.opciones(),['✅ Ya la hice','¿Cómo va mi carga?']);
   assert.ok(!h.elements.get('guiaMonto'));
   const r=abierto({enCurso:true,state:{pendingTipo:'RETIRO',solicitudId:'378405'}});
   assert.deepEqual(r.opciones(),['¿Cómo va mi retiro?']);
@@ -716,7 +735,7 @@ test('ficha de retiro: trae los datos del último, valida y sale por la función
 test('un retiro por día: si ya pidió, se lo dice sin mostrar la ficha',async()=>{
   const h=abierto({cooldown:3*3600*1000});
   await h.tocar('Un retiro');await h.tocar('Quiero retirar');
-  assert.ok(h.dijo('Ya hiciste un retiro en las últimas 24 horas'));assert.ok(!h.elements.get('guiaMonto'));
+  assert.ok(h.dijo('Se puede cobrar un retiro cada 24 horas. Podés pedir otro en <b>3h</b>'));assert.ok(!h.elements.get('guiaMonto'));
 });
 test('clave: sale por la función de la pantalla y no promete una clave que todavía no existe',async()=>{
   const h=abierto();
@@ -803,7 +822,7 @@ test('sin validar no se le muestra a quién transferir: ni siquiera hay carga en
 test('comprobante: un fallo no pierde el archivo; al salir llega con su imagen',async()=>{
   let falla=true;const archivo={type:'image/png',size:10};
   const h=abierto({rows:[CARGA_PENDIENTE],upload:async()=>falla?null:'https://example.test/c.png'});
-  await h.tocar('Una carga');await h.tocar('Transferí y no me apareció');
+  h.ctx.guiaFichaComprobante(378404);
   await h.ctx.guiaEnviarComprobante();
   assert.match(h.elements.get('guiaError').textContent,/Elegí/);assert.equal(h.sent.length,0);
   h.elements.get('guiaArchivo').files=[archivo];
@@ -825,7 +844,7 @@ test('comprobante: si PostgREST devuelve PGRST202 (schema cache), el envío sigu
           : {error:{code:'P0001',message:'SOLICITUD_NO_EXISTE'}})
       : {data:{ok:true,chat_id:7,chat_token:'tok'}}
   });
-  await h.tocar('Una carga');await h.tocar('Transferí y no me apareció');
+  h.ctx.guiaFichaComprobante(378404);
   h.elements.get('guiaArchivo').files=[{type:'image/png',size:10}];
   await h.ctx.guiaEnviarComprobante();
   assert.equal(h.sent.length,1,'entrega el comprobante por chat aunque falte la RPC auxiliar');
@@ -840,7 +859,7 @@ test('comprobante: si PostgREST devuelve PGRST202 (schema cache), el envío sigu
 
 test('los botones de las fichas vuelven aunque haya una solicitud pendiente',async()=>{
   const h=abierto({state:{pendingTipo:'CARGA',solicitudId:'378404'},rows:[CARGA_PENDIENTE],upload:async()=>null});
-  await h.tocar('Subir el comprobante');
+  h.ctx.guiaFichaComprobante(378404);
   h.elements.get('guiaArchivo').files=[{type:'image/png',size:10}];
   await h.ctx.guiaEnviarComprobante();
   assert.equal(h.elements.get('guiaEnviar').disabled,false,'se puede reintentar');
@@ -1061,7 +1080,7 @@ test('autoría distingue automático, persona, sistema y usuario incluso con nom
 // ── El envío de verdad ───────────────────────────────────────────────────────
 test('de punta a punta con el envío real: pedir una persona llega al canal de chat',async()=>{
   const h=abierto({realSender:true,rpc:async name=>({data:name==='landing_chat_abrir_v3'?{ok:true,chat_id:7,chat_token:'tok'}:[{ok:true,mensaje_id:101}]})});
-  await h.tocar('Hablar con mi cajero');
+  await h.tocar('Hablar con mi cajero');await h.tocar('Que me escriba igual');
   assert.deepEqual(h.rpcCalls.map(x=>x.name),['landing_portal_resolver_vinculo','landing_chat_abrir_v3','landing_enviar_mensaje_v2'],'primero la revisión de la cuenta, al abrir el chat');
   assert.equal(h.rpcCalls[2].args.p_mensaje,'Pido hablar con mi cajero.\nTema: una consulta.');
   assert.ok(h.dijo('Te paso con tu cajero'));
@@ -1097,4 +1116,150 @@ test('si el servidor frena el retiro por la blacklist 24h, se le dice desde cuá
   assert.equal(r.ok,false);assert.equal(r.motivo,'retiro_24h');
   assert.match(r.mensaje,/desde el 19\/11 a las 14:05/);
   assert.match(ctx.retiroFrenado24h('RETIRO_24H').mensaje,/Probá de nuevo más tarde/);
+});
+
+// ── Un rechazo, explicado y con salida (26/12) ───────────────────────────────
+// Juan: "sin fichas confirmado x2… explicarle qué pidió, por qué no se le dio… en el chat no intenta solucionar nada".
+const haceMin=m=>new Date(Date.now()-m*60000).toISOString();
+const RETIRO_SIN_FICHAS={tipo:'RETIRO',estado:'RECHAZADA',monto:20000,fecha:haceMin(5),solicitud_id:662151,motivo:'Sin fichas para retirar (saldo ARS 0.00, confirmado x2)'};
+const CARGA_VIEJA={tipo:'CARGA',estado:'ACREDITADA',monto:8000,fecha:haceMin(26*60),solicitud_id:600001},RETIRO_PAGADO={tipo:'RETIRO',estado:'PAGADA',monto:12000,fecha:haceMin(50*60),solicitud_id:600002,billetera:'mi.alias.mp',titular:'Neo Test'};
+const AVISO='❌ No pudimos pagar tu retiro de $20.000.';
+async function rechazado(rows,op={}){
+  const h=abierto({rows,...op,state:{usuario:'pruebaxx',telefono:'1134567890',...op.state}});
+  h.ctx.guiaCederAPersona(haceMin(4),AVISO);
+  await new Promise(r=>setTimeout(r,5));
+  return h;
+}
+test('llega un rechazo por el chat: el asistente trae los datos y qué hacer, sin mandar nada',async()=>{
+  const h=await rechazado([RETIRO_SIN_FICHAS,CARGA_VIEJA,RETIRO_PAGADO]);
+  const cartel=h.elements.get('guiaAccion').innerHTML;
+  for(const dato of ['$20.000','pruebaxx','Fichas que tenía','Última carga acreditada','$8.000','Último retiro pagado','$12.000','#662151'])assert.ok(cartel.includes(dato),dato);
+  assert.ok(!/confirmado x2|ARS/.test(cartel),'nada escrito para adentro');
+  assert.deepEqual(h.opciones(),['👀 Ver mi usuario en el juego','En el juego tengo otro usuario','💰 Cargar fichas','👤 Hablar con mi cajero','‹ Otra consulta']);
+  assert.equal(h.sent.length,0);
+});
+test('un rechazo que ya pasó hace rato, o que ya atendió una persona, no se pone solo: queda como primera opción',async()=>{
+  const viejo=abierto({rows:[{...RETIRO_SIN_FICHAS,fecha:haceMin(200)}],state:{usuario:'pruebaxx'}});
+  viejo.ctx.guiaCederAPersona(haceMin(199),AVISO);await new Promise(r=>setTimeout(r,5));
+  assert.equal(viejo.opciones()[0],'❗ Qué pasó con mi retiro');assert.ok(viejo.opciones().includes('💰 Una carga'));
+  const atendido=await rechazado([RETIRO_SIN_FICHAS]);
+  atendido.ctx.guiaCederAPersona(haceMin(1),'Hola, fijate que entraste con otro usuario');
+  assert.deepEqual(atendido.opciones(),['Ver opciones'],'escribió una persona: el asistente se corre');
+  await atendido.tocar('Ver opciones');
+  assert.equal(atendido.opciones()[0],'❗ Qué pasó con mi retiro');
+});
+test('"Qué pasó con mi retiro" lo explica entero: qué pidió, qué tenía, el mínimo y qué usuario es',async()=>{
+  const h=await rechazado([RETIRO_SIN_FICHAS,CARGA_VIEJA]);
+  await h.tocar('Otra consulta');await h.tocar('Qué pasó con mi retiro');
+  assert.ok(h.dijo('Revisamos tu usuario <b>pruebaxx</b> y tenía <b>0 fichas</b>. El retiro mínimo es de <b>$5.000</b>.'));
+  assert.ok(h.dijo('Si en el juego entraste con otro usuario, las fichas están en ese.'));
+});
+test('ver mi usuario en el juego: cierra el cajero, dice dónde mirar y al volver siguen las opciones',async()=>{
+  const h=await rechazado([RETIRO_SIN_FICHAS]);
+  await h.tocar('Ver mi usuario en el juego');
+  assert.deepEqual(h.navigation,['cierra']);assert.match(h.ctx.avisado,/👤 arriba a la derecha/);
+  assert.ok(h.dijo('Con nosotros tu usuario es <b>pruebaxx</b>'));
+  assert.deepEqual(h.opciones().slice(0,2),['En el juego tengo otro usuario','💰 Cargar fichas']);
+});
+test('en el juego tiene otro usuario: lo escribe y al cajero le llega qué pasó, qué pide y qué hubo antes',async()=>{
+  const h=await rechazado([RETIRO_SIN_FICHAS,CARGA_VIEJA,RETIRO_PAGADO]);
+  await h.tocar('En el juego tengo otro usuario');
+  h.campo('guiaUsuarioJuego','otro usuario');await h.ctx.guiaEnviarOtroUsuario();
+  assert.match(h.elements.get('guiaError').textContent,/sin espacios/);assert.equal(h.sent.length,0);
+  h.campo('guiaUsuarioJuego','otrojugador7');await h.ctx.guiaEnviarOtroUsuario();
+  assert.equal(h.sent[0].text,['Pido hablar con mi cajero.','Tema: un retiro sin cobrar.','Resumen del asistente:',
+    '· Qué pasó: retiro de $20.000 del 01/11 14:32, no salió: tenía 0 fichas y el mínimo es $5.000 · pedido 662151',
+    '· Pide: en el juego entra con el usuario otrojugador7: ver si las fichas están ahí',
+    '· Antes: última carga acreditada, $8.000 el 01/11 14:32 · último retiro pagado, $12.000 el 01/11 14:32',
+    '· Ya le expliqué: el mínimo y cómo ver con qué usuario entró al juego'].join('\n'));
+  assert.ok(!elBotContesta(h.sent[0].text));
+});
+test('escribió el mismo usuario: se lo dice y no molesta a nadie; si dice que tiene fichas, viaja eso',async()=>{
+  const h=await rechazado([RETIRO_SIN_FICHAS]);
+  await h.tocar('En el juego tengo otro usuario');
+  h.campo('guiaUsuarioJuego','PruebaXX');await h.ctx.guiaEnviarOtroUsuario();
+  assert.equal(h.sent.length,0);assert.ok(h.dijo('Es el mismo que tenés con nosotros'));
+  await h.tocar('Tengo más que eso');
+  assert.match(h.sent[0].text,/· Pide: dice que tiene \$5\.000 o más en ese usuario: leer sus fichas de nuevo\n/);
+});
+test('si el pedido falla al salir, "Probar de nuevo" manda lo mismo que iba a pedir',async()=>{
+  let falla=true;
+  const h=await rechazado([RETIRO_SIN_FICHAS],{send:async()=>falla?{ok:false}:{ok:true,message_id:9,chat_id:'7'}});
+  await h.tocar('En el juego tengo otro usuario');
+  h.campo('guiaUsuarioJuego','otrojugador7');await h.ctx.guiaEnviarOtroUsuario();
+  falla=false;await h.tocar('Probar de nuevo');
+  assert.match(h.sent.at(-1).text,/· Pide: en el juego entra con el usuario otrojugador7/);
+});
+test('tenía fichas pero menos de lo que pidió: le ofrece retirar esa cantidad, ya escrita',async()=>{
+  const h=await rechazado([{...RETIRO_SIN_FICHAS,motivo:'Revisamos tu usuario pruebaxx y tiene 8.350 fichas. Pediste $20.000.'}]);
+  assert.ok(h.opciones().includes('🏧 Retirar otro monto'));assert.ok(!h.opciones().some(o=>/Cargar/.test(o)));
+  await h.tocar('Retirar otro monto');
+  assert.equal(h.elements.get('guiaMonto').value,'8350');
+});
+test('rechazado por la cuenta de cobro: se corrige ahí mismo con el monto puesto',async()=>{
+  const h=await rechazado([{...RETIRO_SIN_FICHAS,motivo:'La cuenta de cobro (alias o CBU) no es válida. Revisala y volvé a pedir el retiro.',billetera:'mal.alias',titular:'Neo Test'}]);
+  assert.match(h.elements.get('guiaAccion').innerHTML,/mal\.alias/);
+  await h.tocar('Corregir la cuenta y pedirlo de nuevo');
+  assert.equal(h.elements.get('guiaMonto').value,'20000');
+});
+test('24 horas: dice desde cuándo y no ofrece pedir otro antes de tiempo; pasada la hora, sí',async()=>{
+  const p=n=>String(n).padStart(2,'0'),hora=ms=>{const d=new Date(ms);return p(d.getHours())+':'+p(d.getMinutes());};
+  const antes=await rechazado([{...RETIRO_SIN_FICHAS,motivo:'Se puede retirar una vez cada 24 horas. Podés volver a pedir a las '+hora(Date.now()+3*3600000)+'.'}]);
+  assert.deepEqual(antes.opciones().slice(0,2),['Ese último retiro no es mío','👤 Hablar con mi cajero']);
+  assert.match(antes.elements.get('guiaAccion').innerHTML,/Podés pedir otro/);
+  const pasada=await rechazado([{...RETIRO_SIN_FICHAS,fecha:haceMin(300),motivo:'Se puede retirar una vez cada 24 horas. Podés volver a pedir a las '+hora(Date.now()-3600000)+'.'}]);
+  assert.equal(pasada.opciones()[0],'🏧 Pedir el retiro de nuevo');
+});
+// El caso de la captura de Juan del 26/12: rechazado por falta de fichas, y el asistente decía "en verificación de
+// titularidad con el banco" porque la marca de la cuenta quedó en PENDIENTE.
+test('"Pedí y no me pagaron" cuenta el rechazo, aunque la cuenta de cobro haya quedado sin confirmar',async()=>{
+  const h=abierto({rows:[RETIRO_SIN_FICHAS],state:{usuario:'pruebaxx'},rpc:retiroV1Rpc({id:662151,estado:'RECHAZADA',estado_validacion:'PENDIENTE',monto:20000,creada_at:haceMin(5),actualizada_at:haceMin(4)})});
+  await h.tocar('Un retiro');await h.tocar('Pedí y no me pagaron');
+  assert.ok(h.dijo('tenía <b>0 fichas</b>'));assert.ok(!h.dijo('verificación'));assert.ok(!h.dijo('primera vez que cobrás'));
+  assert.match(h.elements.get('guiaAccion').innerHTML,/No se pagó/);
+});
+test('la marca de otro retiro no se le cuelga a este',async()=>{
+  const h=abierto({rows:[{tipo:'RETIRO',estado:'PENDIENTE',monto:9000,fecha:haceMin(3),solicitud_id:700}],rpc:retiroV1Rpc({id:662151,estado:'EN_REVISION',estado_validacion:'PENDIENTE',monto:20000})});
+  await h.tocar('Un retiro');await h.tocar('Pedí y no me pagaron');
+  assert.ok(h.dijo('está en revisión. Apenas lo paguen te aviso por acá.'));assert.ok(!h.dijo('primera vez'));
+});
+test('"¿Cuál fue mi último retiro?" contesta por el último que cobró, y aparte cuenta el que no salió',async()=>{
+  const h=abierto({rows:[RETIRO_SIN_FICHAS,RETIRO_PAGADO],state:{usuario:'pruebaxx'}});
+  await h.tocar('Un retiro');await h.tocar('¿Cuál fue mi último retiro?');
+  assert.ok(h.dijo('El último que cobraste fue el'));assert.ok(h.dijo('mi.alias.mp'));assert.ok(h.dijo('tenía <b>0 fichas</b>'));
+  await h.tocar('Ese no lo pedí yo');
+  assert.match(h.sent[0].text,/· Qué pasó: retiro de \$12\.000/,'habla del que cobró, no del rechazado');
+});
+test('una carga que cerraron con "rechazar" pero ya estaba cargada no se cuenta como rechazada',async()=>{
+  const h=abierto({rows:[{tipo:'CARGA',estado:'RECHAZADA',monto:3000,fecha:haceMin(5),motivo:'✅ Listo, saldo cargado🍀',solicitud_id:7}],state:{usuario:'pruebaxx'}});
+  await h.tocar('Una carga');await h.tocar('Transferí y no me apareció');
+  assert.match(h.elements.get('guiaAccion').innerHTML,/Cerrada por tu cajero/);assert.ok(!/Rechazada/.test(h.elements.get('guiaAccion').innerHTML));
+  assert.ok(!h.elements.get('guiaArchivo'));
+  await h.tocar('No la veo en el juego');
+  assert.match(h.sent[0].text,/· Qué pasó: carga de \$3\.000 del 01\/11 14:32, un cajero la cerró como hecha|no salió: un cajero la cerró como hecha/);
+  assert.ok(!elBotContesta(h.sent[0].text),h.sent[0].text);
+});
+test('el rechazo que hizo NODO solo y no dejó motivo en el historial toma el del aviso, y sólo para ese pedido',async()=>{
+  const h=abierto({rows:[{...RETIRO_SIN_FICHAS,motivo:null}],state:{usuario:'pruebaxx'}});
+  h.ctx.guiaCederAPersona(haceMin(4),'❌ No pudimos pagar tu retiro de $20.000.\nRevisamos tu usuario pruebaxx y tiene 0 fichas.');
+  await new Promise(r=>setTimeout(r,5));
+  assert.match(h.elements.get('guiaAccion').innerHTML,/Fichas que tenía/);
+  const otro=abierto({rows:[{...RETIRO_SIN_FICHAS,motivo:null,fecha:haceMin(1)}],state:{usuario:'pruebaxx'}});
+  otro.ctx.guiaCederAPersona(haceMin(4),'❌ No pudimos pagar tu retiro de $9.000.\nRevisamos tu usuario pruebaxx y tiene 0 fichas.');
+  await new Promise(r=>setTimeout(r,5));
+  assert.ok(!/Fichas que tenía/.test(otro.elements.get('guiaAccion').innerHTML),'el aviso es anterior a ese pedido');
+});
+test('"Entrar a mi cuenta" dice cuándo cambió la clave si este teléfono lo sabe, y le llega al cajero',async()=>{
+  const storage=new Map([['bet300_clave_cambio_ana',JSON.stringify({at:Date.now()-3*864e5,de:'CAMBIO'})]]);
+  const h=abierto({storage});
+  await h.tocar('Entrar a mi cuenta');
+  assert.ok(h.dijo('Cambiaste tu clave hace 3 días'));
+  await h.tocar('No me deja entrar igual');
+  assert.match(h.sent[0].text,/· Clave: la cambió por acá el \d\d\/\d\d(\/\d{4})? \d\d:\d\d$/);
+});
+test('el pedido al cajero, en la burbuja del jugador, separa lo que pide de los datos',()=>{
+  const ctx={String};vm.createContext(ctx);vm.runInContext(source('pedidoPersonaHtml'),ctx);
+  const html=ctx.pedidoPersonaHtml('Pido hablar con mi cajero.<br>Tema: un retiro.<br>Resumen del asistente:<br>· Qué pasó: algo<br>· Pide: ayuda');
+  assert.equal(html,'Pido hablar con mi cajero.<br>Tema: un retiro.<div class="pedido-det"><div><b>Qué pasó:</b> algo</div><div><b>Pide:</b> ayuda</div></div>');
+  assert.equal(ctx.pedidoPersonaHtml('Hola, pido hablar con mi cajero'),'','lo que escribe la persona no se toca');
 });

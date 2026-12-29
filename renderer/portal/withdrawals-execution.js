@@ -149,7 +149,9 @@ api._rv2Aprobar = async function(){
     // Contra las fichas ENTERAS: Agentes no retira centavos.
     if(!deps.confirm('El usuario tiene '+deps.money(st.saldoReal)+' de fichas (como mucho se le pueden sacar '+deps.money(Math.floor(Number(st.saldoReal)+1e-9))+') y vas a retirar '+deps.money(total)+'. ¿Seguir igual?')) return;
   }
-  st.obs = (deps.document.getElementById('rv2Obs')?deps.document.getElementById('rv2Obs').value:'').trim();
+  // Sin la ventana (cartel nuevo de Aprobar) no hay observación: un campo viejo escondido la pisaría, y la
+  // observación va en el mensaje al jugador.
+  st.obs = st.sinVentana ? '' : (deps.document.getElementById('rv2Obs')?deps.document.getElementById('rv2Obs').value:'').trim();
   st.pagar = seleccionadas; st.totalPagar = total;
 
   // El botón ya dice "Pagar $X ahora · quedan $Y": esa ES la confirmación. Antes había además un
@@ -163,7 +165,7 @@ api._rv2Aprobar = async function(){
   }
   // (Acá había un confirm "el retiro queda COMPLETO, no parcial" que frenaba el pago del resto de un
   //  parcial — la única forma de cerrarlo. Queda el aviso visible del modal; el operador decide.)
-  const confirmarCada = !!(deps.document.getElementById('rv2ConfCada') && deps.document.getElementById('rv2ConfCada').checked);
+  const confirmarCada = !st.sinVentana && !!(deps.document.getElementById('rv2ConfCada') && deps.document.getElementById('rv2ConfCada').checked);
   // Un pago a la vez: el modal queda abierto mientras se busca al usuario y un segundo clic pagaba dos veces.
   if(st._pagando) return;
 
@@ -199,9 +201,22 @@ api._rv2Aprobar = async function(){
   //    plata y el modal queda como estaba para reintentar. Antes se cerraba primero, y cualquier
   //    falla (sesión caída, otra operación en curso) dejaba al operador sin nada: "el retiro
   //    parcial no continúa" (Juan, 12/09).
-  if(!deps._drexGlobalLock('rv2-retiro')){ deps.toast('Hay otra operación en curso. Esperá y tocá Pagar de nuevo.','yellow'); return; }
+  if(!deps._drexGlobalLock('rv2-retiro')){
+    // Con cargas en la cola espera su turno entre una y otra, en vez de hacer que el operador vuelva a tocar (26/12).
+    const W = deps.window;
+    let turno = false;
+    if(typeof W.nodoTomarAgentes === 'function' && typeof W.nodoCargasEnCola === 'function' && W.nodoCargasEnCola() > 0){
+      const b = st.sinVentana ? null : deps.document.getElementById('rv2BtnAprobar'), txt = b ? b.textContent : '';
+      st._pagando = true;
+      if(b){ b.disabled = true; b.textContent = 'Esperando su turno…'; }
+      try{ turno = await W.nodoTomarAgentes('rv2-retiro', 30000); }
+      finally{ st._pagando = false; if(b){ b.disabled = false; b.textContent = txt; } }
+      if(turno && deps.withdrawalState.current !== st){ deps._drexGlobalUnlock(); return; }   // lo cerró mientras esperaba
+    }
+    if(!turno){ deps.toast('Hay otra operación en curso. Esperá y tocá Pagar de nuevo.','yellow'); return; }
+  }
   st._pagando = true;
-  const _btn = deps.document.getElementById('rv2BtnAprobar');
+  const _btn = st.sinVentana ? null : deps.document.getElementById('rv2BtnAprobar');
   const _btnTxt = _btn ? _btn.textContent : '';
   if(_btn){ _btn.disabled = true; _btn.textContent = 'Buscando a '+st.usuario+' en Agentes…'; }
   deps._wdLock();
@@ -215,7 +230,7 @@ api._rv2Aprobar = async function(){
       deps._trazaFin('err');
       return;
     }
-    deps._trazaPaso('Sesión de Agentes lista','ok');
+    if(deps.window._drexPaginaError) deps._trazaPaso('Agentes muestra un error · volviendo a abrirlo','warn'); else deps._trazaPaso('Sesión de Agentes lista','ok');
 
     deps._trazaPaso('Buscando '+st.usuario+' en Agentes...');
     let bb = await deps.callDrex('buscarUsuario', st.usuario, { skipBalance:true });
@@ -225,6 +240,11 @@ api._rv2Aprobar = async function(){
       deps.toast('Se cayó la sesión de Agentes · entrá y sigo con el retiro','yellow');
       let _okSes = false; try{ _okSes = await deps.ensureDrexSession(); }catch(_e){}
       if(_okSes && deps.withdrawalState.current===st) bb = await deps.callDrex('buscarUsuario', st.usuario, { skipBalance:true });
+    }
+    if(deps.window._traza && deps.window._traza.cancelada){
+      deps.toast('Cancelaste el retiro · no se sacó nada','yellow');
+      deps._trazaFin('warn');
+      return;
     }
     if(bb && (bb.needsLogin || bb.pageError)){
       const _mot = bb.needsLogin ? 'Se cayó la sesión de Agentes' : 'Agentes devolvió una página de error';
@@ -485,7 +505,9 @@ const _rv2FinalizarInterno = async function(stCapturado){
   const _notaHistorial = 'Retiro'+(completo?'':' PARCIAL')+' · pagado '+deps.money(total)+' desde: '+listaBil+(completo?'':(' · restan '+deps.money(restante)))
     +(String(st.titular||'').trim()?(' · Titular: '+String(st.titular).trim()):'')
     +(String(st.destino||st.cbu||'').trim()?(' · Alias: '+String(st.destino||st.cbu).trim()):'')
-    +(st.obs?(' · Obs: '+st.obs):'')+_notaChu;
+    +(st.obs?(' · Obs: '+st.obs):'')
+    // Lo que anotó el cartel nuevo (p. ej. "Pagado igual: …" cuando la cuenta cobró con otro usuario). No va al jugador.
+    +(st.notaInterna?(' · '+st.notaInterna):'')+_notaChu;
   let filaHist = null;
   try{
     filaHist = await deps.registrarEnHistorial({

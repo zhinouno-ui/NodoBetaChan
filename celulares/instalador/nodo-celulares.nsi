@@ -4,7 +4,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !define NOMBRE "NODO Celulares"
-!define VERSION "0.1.5"
+!define VERSION "0.1.7"
 !define CLAVE_DESINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\NodoCelulares"
 
 Name "${NOMBRE}"

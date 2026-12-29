@@ -62,7 +62,7 @@ async function _resolverAliasParaCasino(usuario){
 //   · ⛔ Cancelar NO se encola: es el freno de emergencia, tiene que pasar por encima.
 // Estado visible en consola: window._drexCola  → {activo, pendientes}
 // ══════════════════════════════════════════════════════════════════════════
-window._drexCola = { activo:null, pendientes:0 };
+window._drexCola = { activo:null, pendientes:0, reales:0 };   // reales: las que pidió alguien (sin las lecturas de fondo)
 let _drexColaP = Promise.resolve();
 const _DREX_TAREA_MAX_MS = 120000;
 // El puente del portal (V15.4) vive en OTRO bloque <script>: se expone para que pueda encolar.
@@ -178,29 +178,68 @@ window._drexSesionRepuesta = function(){
     toast('🔓 Sesión repuesta'+(c.length?(' · quedó sin hacer: '+c.join(', ')+' — reintentalo'):' · ya podés seguir'), c.length?'yellow':'green');
   }catch(_e){}
 };
+// ── Las lecturas de fondo no le ganan a una operación (Juan, 26/12) ─────────────────────────
+// "La idea de la cola es poder aceptar varias rápidamente y que se vayan cargando en cola". Leer las fichas del
+// agente o sus movimientos obliga a irse a otra pantalla y volver (AdminOnline, BET300): varios segundos. Corría
+// cada 60 s y después de cada carga, y la carga que entraba en ese rato la esperaba. Una lectura con opts.cede:
+//   · se corta apenas entra una operación (soltarLectura: la página deja de esperar y vuelve);
+//   · no arranca con una en curso, tampoco entre "buscar al jugador" y "cargarle" (H-7);
+//   · contesta DREX_CEDIDA, que no es una falla: se lee después.
+const DREX_CEDIDA = { ok:false, ocupado:true, motivo:'CEDIDA', message:'Hay una operación en curso: se lee después.' };
+window._agentesUsadoEn = window._agentesUsadoEn || 0;   // cuándo terminó la última operación de verdad
+function _agentesOperando(){
+  try{
+    return !!(window._drexGlobalBusy || window._v154pParcialBusy
+      || (typeof _watchdog !== 'undefined' && _watchdog && _watchdog.busy > 0)
+      || Number(window._drexCola && window._drexCola.reales) > 0);
+  }catch(_e){ return true; }        // ante la duda, hay alguien operando
+}
+// ¿Agentes está quieto hace al menos tanto? Las lecturas de fondo sólo arrancan así.
+function nodoAgentesEnCalma(ms){
+  if(_agentesOperando()) return false;
+  const st = window._drexCola;
+  if(st && (st.activo || st.pendientes > 0)) return false;
+  if(typeof window.nodoCargasEnCola === 'function' && window.nodoCargasEnCola() > 0) return false;
+  return Date.now() - (window._agentesUsadoEn || 0) >= (Number(ms) || 0);
+}
+window.nodoAgentesEnCalma = nodoAgentesEnCalma;
+function _drexSoltarFondo(){
+  const a = window._drexCola.activo;
+  if(!a || !a.cede || a.soltada) return;
+  a.soltada = true;
+  try{ Promise.resolve(window.ctrlElectron.drexAutomation('soltarLectura')).catch(function(){}); }catch(_e){}
+}
 function _drexEncolar(nombre, fn, opts){
   const st = window._drexCola;
   const silencioso = !!(opts && opts.silencioso);
+  const cede = !!(opts && opts.cede);
   // FEEDBACK: si entra detrás de otra cosa, avisamos que está EN COLA (no trabado). Sin esto el
   // operador aprieta, no pasa nada visible y parece que la app se colgó.
-  if(!silencioso && st.activo){
+  if(!silencioso && st.activo && st.activo.cede) _drexSoltarFondo();
+  else if(!silencioso && st.activo){
     const enCurso = _DREX_NOMBRE[st.activo.nombre] || st.activo.nombre;
     const mio = _DREX_NOMBRE[nombre] || nombre;
     try{ toast('⏳ "'+mio+'" queda en cola · terminando "'+enCurso+'"'+(st.pendientes>1?(' · '+st.pendientes+' esperando'):''), 'blue'); }catch(_e){}
   }
   st.pendientes++;
+  if(!silencioso) st.reales = (Number(st.reales) || 0) + 1;
   const correr = function(){
+    if(cede && _agentesOperando()){
+      if(st.pendientes > 0) st.pendientes--;
+      return Object.assign({}, DREX_CEDIDA);
+    }
     // Si la sesión se cayó mientras esta tarea esperaba, se descarta sin tocar el agente. Antes se
     // ejecutaba igual y se comía sus 120s de timeout, una atrás de otra.
     // Los chequeos de sesión y el login NUNCA se cancelan: son justamente los que la reponen. Si se
     // cancelaran, el cortacircuitos no se podría apagar nunca — quedaba trabado para siempre.
     if(window._drexSinSesion && nombre!=='estadoPagina' && nombre!=='iniciarSesion'){
       if(st.pendientes > 0) st.pendientes--;
+      if(!silencioso && st.reales > 0) st.reales--;
       try{ (window._drexCanceladas||[]).push(_DREX_NOMBRE[nombre] || nombre); }catch(_e){}
       try{ if(window._cnFalla) window._cnFalla(nombre, 'no se ejecutó: la sesión ya estaba caída', { capa:'panel' }); }catch(_e){}
       return Promise.reject(new Error('Sesión de Agentes caída — "'+(_DREX_NOMBRE[nombre]||nombre)+'" no se ejecutó. Se abrió el login: entrá y reintentá.'));
     }
-    st.activo = { nombre:nombre, desde:Date.now() };
+    st.activo = { nombre:nombre, desde:Date.now(), cede:cede };
     const t0 = Date.now();
     let _to = null;
     return Promise.race([
@@ -216,9 +255,11 @@ function _drexEncolar(nombre, fn, opts){
       if(ms > 8000) console.warn('[cola] '+nombre+' tardó '+ms+'ms · pendientes: '+(st.pendientes-1));
       st.activo = null;
       if(st.pendientes > 0) st.pendientes--;
-      // Avisar que la cola sigue con lo que quedó (así el operador ve que retoma solo).
-      if(!silencioso && st.pendientes > 0){
-        try{ toast('▶ Sigo con lo que quedó · '+st.pendientes+' en cola', 'blue'); }catch(_e){}
+      if(!silencioso){
+        if(st.reales > 0) st.reales--;
+        if(nombre !== 'estadoPagina') window._agentesUsadoEn = Date.now();
+        // Avisar que la cola sigue con lo que quedó (así el operador ve que retoma solo).
+        if(st.reales > 0){ try{ toast('▶ Sigo con lo que quedó · '+st.reales+' en cola', 'blue'); }catch(_e){} }
       }
     });
   };
@@ -255,6 +296,7 @@ async function callDrex(method, ...args){
     } else {
       _r = await window.ctrlElectron.drexAutomation(method, ...args);
     }
+    if(_r && _r.motivo === 'CEDIDA'){ _wHealth?.record('EFFECT','OK','WORKER_DREX_OK'); return _r; }   // la cortó una operación: no falló
     }catch(_cnE){
       _wHealth?.reply(_cnE);
       // Estado del sistema: cuál operación falló (cargar, retirar, crear…), no "tareas de fondo".
@@ -302,7 +344,7 @@ async function callDrex(method, ...args){
       else if(_r && _r.ok === true && method === 'iniciarSesion') window._drexSesionRepuesta();
     }catch(_e){}
     return _r;
-  });
+  }, method === 'obtenerSaldoAgente' ? { silencioso:true, cede:true } : null);
 }
 
 // Auto-registra o reconoce un usuario después de una operación exitosa.
@@ -444,6 +486,7 @@ async function _ejecutarLoginDrex() {
 async function ensureDrexSession() {
   await window.ctrlElectron.openAgentWindow();
   var estado = await callDrex("estadoPagina");
+  window._drexPaginaError = !!estado.pageError;   // la búsqueda la recarga; mientras tanto no se dice "lista"
   if(!estado.needsLogin) return true;
   toast("Se requiere iniciar sesión en el backoffice.", "yellow");
   return await _mostrarModalLoginDrex();

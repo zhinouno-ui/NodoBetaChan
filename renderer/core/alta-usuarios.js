@@ -31,7 +31,7 @@ function abrirModalCrearUsuario(prefUsuario, prefTelefono, desdeChat){
     '<label style="color:#c0cad8;font-size:12px;font-weight:700">CLAVE INICIAL <span style="font-weight:400;text-transform:none;color:#777">(opcional · 8 o más letras o números)</span></label>' +
     '<input id="nuevoJugClave" type="text" placeholder="'+escapeHtml(_altaClavePista())+'" value="" autocomplete="off" style="margin-bottom:4px">' +
     // El veredicto va ARRIBA del botón, no abajo: es lo que decide si hay que crear la cuenta o no.
-    '<div id="nuevoJugCotejo" style="margin-top:8px"></div>' +
+    '<div id="nuevoJugCotejo" style="margin-top:8px"></div><div id="nuevoJugAntecedentes"></div>' +
     '<div id="nuevoJugRes" style="min-height:16px;margin-top:4px"></div>',
     // El handler va ACÁ y no en el setTimeout de abajo: abrirModal deja el botón sin acción
     // (btn.onclick = saveFn || null) y se la asignábamos 30 ms después. En esa ventana el botón
@@ -71,6 +71,7 @@ async function _altaNuevoCotejarYa(){
   const u = (document.getElementById('nuevoJugUsuario')||{}).value || '';
   const t = (document.getElementById('nuevoJugTelefono')||{}).value || '';
   const uT = String(u).trim(), tT = String(t).trim();
+  _altaNuevoAntecedentes(tT);
   if(uT.length < 3 && tT.replace(/\D/g,'').length < 6){ box.innerHTML=''; box.__ultimo=''; return; }
   const marca = uT + '|' + tT;
   if(box.__ultimo === marca) return;          // no re-cotejar lo mismo en cada tecla
@@ -88,6 +89,23 @@ async function _altaNuevoCotejarYa(){
   }
 }
 window._altaNuevoCotejar = _altaNuevoCotejar;
+// Lo que la tarjeta del cotejo no sabe: si con ese teléfono ya se cobró el bono de primer ingreso y si su cuenta de cobro la
+// usan otros. Estaba en "Prevalidar", aparte y antes de crear (Juan, 29/12: "está de más"). Informa, no traba.
+async function _altaNuevoAntecedentes(telefono){
+  const box = document.getElementById('nuevoJugAntecedentes'); if(!box) return;
+  const t = String(telefono||'').replace(/\D/g,'');
+  if(box.__de === t) return;
+  box.__de = t; box.innerHTML = '';
+  if(t.length < 10) return;
+  const linea = function(txt, color){ return '<div class="small" style="border-left:3px solid '+color+';padding:2px 0 2px 10px;margin-top:7px;color:#c9d1d9">'+escapeHtml(txt)+'</div>'; };
+  let d;
+  try{ d = await _altaAntecedentes(t, null); }
+  catch(_e){ if(box.__de === t) box.innerHTML = linea('No se pudo ver si con ese teléfono ya se cobró el bono de primer ingreso.', '#6e7681'); return; }
+  if(box.__de !== t) return;                  // el operador siguió escribiendo
+  const c = (d.cbus||[]).slice().sort(function(a,b){ return Number(b.cuentas)-Number(a.cuentas); })[0];
+  box.innerHTML = (Number(d.bonos) > 0 ? linea('Con ese teléfono ya se cobró el bono de primer ingreso. Con un usuario nuevo lo cobraría otra vez.', '#f5c518') : '')
+    + (c ? linea('Su cuenta de cobro la usan '+c.cuentas+' usuarios: '+String(c.usuarios||'').split(' · ').slice(0,6).join(', ')+'.', '#f5c518') : '');
+}
 // Los chips de la tarjeta ("usar «el alias que ya tiene ese número»") completan los campos.
 window._altaNuevoUsarSugerencia = function(usuario, telefono){
   const iu = document.getElementById('nuevoJugUsuario');

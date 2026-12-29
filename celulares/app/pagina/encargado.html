@@ -16,19 +16,45 @@
     <span class="pastilla" id="estInternet">Internet</span>
   </div>
 
-  <h2>Enlace para los operadores</h2>
+  <h2>Perfiles y enlaces por oficina</h2>
   <div class="caja">
-    <div id="enlaces"></div>
-    <p class="nota">Este enlace se pega en NODO (o se abre en el navegador) y muestra los celulares de esta PC. Quien lo tenga puede manejarlos: pasalo solo a tu oficina.</p>
-    <div class="acciones"><button id="btnClave">Cambiar el enlace</button><a class="boton" href="http://127.0.0.1:8787/#hoy" target="_blank">Estados de WhatsApp (flyers)</a></div>
+    <div class="acciones alta-perfil">
+      <input class="texto" id="perfilNombre" maxlength="40" placeholder="Nombre de la oficina, por ejemplo Centro">
+      <button class="primario" id="btnPerfilCrear">Agregar oficina</button>
+    </div>
+    <p class="nota">Cada oficina tiene su propio enlace. Compartilo con esa oficina: solo verá los celulares que le asignes abajo. Si aparece Tailscale, copiá el enlace recomendado para las otras PCs de la tailnet.</p>
+    <div id="perfiles"></div>
+    <details class="compatibilidad">
+      <summary>Enlace general anterior (compatibilidad)</summary>
+      <div id="enlaces"></div>
+      <p class="nota">Este enlace anterior sigue mostrando todos los celulares. Renovarlo invalida los enlaces generales anteriores.</p>
+      <div class="acciones"><button id="btnClave">Renovar enlace general anterior</button></div>
+    </details>
+    <div class="acciones"><a class="boton" href="http://127.0.0.1:8787/#hoy" target="_blank">Estados de WhatsApp (flyers)</a></div>
+  </div>
+
+  <h2>Conexión inalámbrica</h2>
+  <div class="caja">
+    <strong>Android 11 o posterior: emparejar con código</strong>
+    <div class="acciones">
+      <input class="texto" id="dirEmparejar" placeholder="Dirección y puerto de emparejamiento" style="max-width:300px">
+      <input class="texto codigo-pareja" id="codigoEmparejar" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Código de 6 números">
+      <input class="texto puerto-depuracion" id="puertoDepuracion" inputmode="numeric" maxlength="5" placeholder="Puerto de depuración (opcional)" title="Si Android muestra otro puerto para depurar, escribilo acá">
+      <button class="primario" id="btnEmparejar">Emparejar</button>
+    </div>
+    <p class="nota">En el celular, abrí Depuración inalámbrica → Emparejar dispositivo con código. Si no conocés el puerto de depuración al emparejar, ingresalo después y tocá Conectar depuración.</p>
+    <div class="acciones"><button id="btnConectarEmparejado">Conectar depuración inalámbrica</button></div>
+    <hr class="separador">
+    <strong>Conectar un celular ya emparejado o con depuración TCP/IP</strong>
+    <div class="acciones">
+      <input class="texto" id="dirWifi" placeholder="Dirección y puerto de depuración, por ejemplo 192.168.1.20:5555" style="max-width:400px">
+      <button id="btnWifi">Conectar</button>
+      <button id="btnReconectar">Reconectar caídos</button>
+    </div>
   </div>
 
   <h2>Celulares</h2>
-  <div class="acciones" style="margin-top:0">
-    <button id="btnReconectar">Reconectar caídos</button>
-    <input class="texto" id="dirWifi" placeholder="Conectar por Wi-Fi: 192.168.1.20:5555" style="max-width:300px">
-    <button id="btnWifi">Conectar</button>
-  </div>
+    <p class="nota">Elegí una oficina en cada tarjeta. “Sin asignar” no comparte ese celular con ningún enlace. En Estados, las líneas se asignan desde la PC del encargado; cada enlace de oficina opera solo sus líneas asignadas.</p>
   <div id="listas"></div>
 </main>
 <script src="/pagina/celulares.js"></script>

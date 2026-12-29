@@ -284,6 +284,12 @@ function pageIsBlocked() {
   } catch (_) { return false; }
 }
 let _opsEnCurso = 0;
+// Una lectura de fondo (el saldo del agente, el cotejo) suelta la ventana si entra una carga o un retiro (P4, 26/12: la
+// carga esperaba a que la lectura terminara de ir al informe y volver). No es el freno del operador: una operación
+// nunca lo mira. Se cortan las lecturas que ya habían arrancado, por número de turno: la que el operador pide justo
+// después no se corta.
+let _lecturas = 0, _soltadas = 0;
+const CEDIDA = { ok: false, ocupado: true, motivo: 'CEDIDA', message: 'Hay una operación en curso: se lee después.' };
 let _ultimaNavegacion = 0;
 let _loginEnCurso = false;
 function _navegarA(url, motivo) {
@@ -523,6 +529,33 @@ async function ejecutarBusqueda(alias, timeout = DEFAULT_TIMEOUT) {
 // "No existe" solo se concluye con las CUATRO condiciones (lista movida, texto escrito, lista quieta, vista de jugadores).
 function _puedeConcluirQueNoExiste(r) { return !!(r && r.refresco && r.textoOk && r.estable && r.vistaOk); }
 
+// El saldo de la fila, recién cuando dejó de moverse (Juan, 16/12: "en la primer búsqueda devuelve sin fichas y
+// al abrir Agentes el usuario está y muestra las fichas"). AdminOnline dibuja la fila antes de traer el saldo:
+// la celda llega vacía o en 0 y un instante después trae el número. Leerla en ese instante daba "sin fichas".
+// Se espera a que tenga un número y a que dos lecturas seguidas den lo mismo; si da 0 se le da un rato más,
+// porque un 0 de verdad y un 0 que todavía no cargó se ven iguales. Si nunca trae número se devuelve lo que
+// hay (sin dígitos), y NODO lo toma como "no pude leer el saldo", no como "no tiene fichas".
+async function _saldoQuieto(alias, fila) {
+  const t0 = now();
+  let ultimo = null, iguales = 0, primero = null;
+  while (now() - t0 < 4500) {
+    const f = (fila && fila.isConnected) ? fila : buscarFilaPorAlias(alias);
+    const s = f ? saldoDeFila(f) : null;
+    if (s && primero === null) primero = s.raw;
+    if (s && /\d/.test(s.raw)) {
+      if (ultimo && ultimo.raw === s.raw) iguales++; else { iguales = 0; ultimo = s; }
+      const quieto = iguales >= 1;
+      if (quieto && (s.value !== 0 || now() - t0 > 2500)) {
+        if (primero !== null && primero !== s.raw) _logFallaBusqueda({ alias, saldoPrimero: primero, saldoFinal: s.raw, ms: now() - t0 });
+        return s;
+      }
+    }
+    await delay(200);
+  }
+  const f = buscarFilaPorAlias(alias) || fila;
+  return (f && saldoDeFila(f)) || ultimo || { raw: '', value: 0 };
+}
+
 let _currentUser = '';
 async function buscarUsuario(usuario, options = {}) {
   if (!usuario || String(usuario).trim().length < 3) throw new Error('El usuario debe tener al menos 3 caracteres.');
@@ -549,7 +582,13 @@ async function buscarUsuario(usuario, options = {}) {
     }
     if (fila) {
       _currentUser = aliasDeFila(fila);
-      return { ok: true, exists: true, user: _currentUser, balance: saldoDeFila(fila), intentos: intento };
+      // Lectura de una, como en la 2.2.2. Sólo los retiros piden confirmarSaldo, y aun así se espera
+      // únicamente si la celda vino vacía o en 0 (el caso del "sin fichas" falso). Juan, 17/12: esperar
+      // siempre hacía que una carga del portal tardara 10 a 40 s en vez de 5.
+      const rapido = saldoDeFila(fila);
+      const confiable = rapido && /\d/.test(rapido.raw) && rapido.value !== 0;
+      const balance = (options.skipBalance || !options.confirmarSaldo || confiable) ? rapido : await _saldoQuieto(wanted, fila);
+      return { ok: true, exists: true, user: _currentUser, balance, intentos: intento };
     }
     if (_puedeConcluirQueNoExiste(r)) {
       return { ok: true, exists: false, user: wanted, message: 'No apareció el usuario buscado en adminonline.', intentos: intento };
@@ -972,14 +1011,15 @@ function _saldoDelInforme() {
   return true;
 }
 async function obtenerSaldoAgente(options = {}) {
+  const turno = ++_lecturas, cedio = () => _soltadas >= turno;
   if (pageNeedsLogin()) return { ok: false, needsLogin: true };
   if (_rutaActual() === TOKENS_REPORT_PATH) _saldoDelInforme();
   // Con una ventana de operación abierta no se mueve de pantalla: alguien está en medio de una carga o un retiro.
-  else if (!findActiveModal()) {
+  else if (!findActiveModal() && !cedio()) {
     const antes = _rutaActual();
     try {
-      if (await _irARuta(TOKENS_REPORT_PATH)) {
-        await _esperarQue(() => _filasInforme().length > 0, options.timeout || 10000);
+      if (await _irARuta(TOKENS_REPORT_PATH, cedio)) {
+        await _esperarQue(() => cedio() || _filasInforme().length > 0, options.timeout || 10000);
         _saldoDelInforme();
       }
     } catch (_e) {}
@@ -987,6 +1027,7 @@ async function obtenerSaldoAgente(options = {}) {
       if (_rutaActual() !== antes) { try { if (!(await _irARuta(antes))) await _irARuta('/agents/control'); } catch (_e) {} }
     }
   }
+  if (cedio()) return CEDIDA;   // cortada a mitad: el saldo de antes, comparado con Chunior, daría una diferencia que no existe
   if (_saldoUltimo) return { ok: true, balance: { raw: _saldoUltimo.raw, value: _saldoUltimo.value }, fuente: _saldoUltimo.fuente, ms: _saldoUltimo.ms };
   await waitFor(() => readAgentBalance().value > 0, options.timeout || 4000).catch(() => {});
   return { ok: true, balance: readAgentBalance(), fuente: 'header' };
@@ -1224,12 +1265,13 @@ async function _esperarQue(cond, ms) {
   while (now() < fin) { if (cond()) return true; await delay(150); }
   return !!cond();
 }
-async function _irARuta(ruta) {
+async function _irARuta(ruta, cortar) {
   if (_rutaActual() === ruta) return true;
   const link = document.querySelector('a[href$="' + ruta + '"]');
   if (!link) return false;
   try { link.click(); } catch (_e) { return false; }
-  return _esperarQue(() => _rutaActual() === ruta, 8000);
+  await _esperarQue(() => (cortar && cortar()) || _rutaActual() === ruta, 8000);
+  return _rutaActual() === ruta;
 }
 // Espera a que Personalizar pagina este DIBUJADA de verdad, como la busqueda espera la lista estable:
 // el cuadro, la seccion y el interruptor a la vista, y el valor del cuadro QUIETO (Vue lo completa
@@ -1291,9 +1333,11 @@ async function leerMovimientosCredito(args = {}) {
   const desde = Number(args.desdeMs) || (now() - 6 * 3600000);
   const alias = String(args.alias || '').trim().toLowerCase();
   const tope = Math.max(1, Math.min(Number(args.maxPaginas) || 15, 40));
+  const turno = ++_lecturas, cedio = () => _soltadas >= turno;
   const antes = _rutaActual();
   const meMovi = antes !== TOKENS_REPORT_PATH;
-  if (meMovi && !(await _irARuta(TOKENS_REPORT_PATH))) {
+  if (meMovi && !(await _irARuta(TOKENS_REPORT_PATH, cedio))) {
+    if (cedio()) { try { await _irARuta(antes); } catch (_e) {} return CEDIDA; }
     return { ok: false, motivo: 'OTRA_PANTALLA', message: 'No pude abrir "Movimientos de crédito": no encontré su link en el menú de AdminOnline (revisá la ruta ' + TOKENS_REPORT_PATH + ').' };
   }
   let filtrado = false;
@@ -1302,7 +1346,8 @@ async function leerMovimientosCredito(args = {}) {
     // movimiento la lista de 20 por página no llega a las cargas de hace un rato y el cotejo las daba por
     // "sin carga en Agentes" (Juan, 21/11). El rango de fechas que trae la página por defecto es la última semana.
     if (args.filtrarAlias && alias) {
-      const r = await _aplicarFiltroAlias(alias);
+      const r = await _aplicarFiltroAlias(alias, cedio);
+      if (cedio()) { filtrado = r.ok; return CEDIDA; }
       if (!r.ok) return { ok: false, motivo: 'SIN_FILTRO', message: r.message };
       filtrado = true;
       if (r.vacio) return { ok: true, filas: [], completo: true, paginas: 1, filtradoPorAlias: true };
@@ -1310,7 +1355,8 @@ async function leerMovimientosCredito(args = {}) {
     const filas = [];
     let completo = false, paginas = 0, firmaAnterior = '';
     while (paginas < tope) {
-      const listo = await _esperarQue(() => _filasInforme().length > 0, 10000);
+      const listo = await _esperarQue(() => cedio() || _filasInforme().length > 0, 10000);
+      if (cedio()) return CEDIDA;
       if (!listo) break;
       await delay(400);
       const pagina = _filasInforme();
@@ -1329,7 +1375,7 @@ async function leerMovimientosCredito(args = {}) {
         .find(b => b.querySelector('.i-mdi\\:chevron-right, [class*="chevron-right"]'));
       if (!sig || sig.disabled) { completo = true; break; }
       clickElement(sig);
-      await _esperarQue(() => _filasInforme().map(f => f.fecha + f.alias + f.cantidad).join('|') !== firmaAnterior, 8000);
+      await _esperarQue(() => cedio() || _filasInforme().map(f => f.fecha + f.alias + f.cantidad).join('|') !== firmaAnterior, 8000);
     }
     return { ok: true, filas, completo, paginas, filtradoPorAlias: filtrado };
   } finally {
@@ -1339,7 +1385,7 @@ async function leerMovimientosCredito(args = {}) {
 }
 // Filtros del informe: "Filtros" (se despliega) → campo "Buscar por alias" → "Aplicar". Se espera a que la tabla
 // muestre sólo ese alias, o que quede vacía. Si no se puede confirmar, no vale como lectura.
-async function _aplicarFiltroAlias(alias) {
+async function _aplicarFiltroAlias(alias, cortar = () => false) {
   const campo = () => visibleElements('input').find(i => /buscar por alias/i.test(i.getAttribute('placeholder') || '')) || null;
   if (!campo()) {
     // Texto exacto "Filtros": una caja más grande que empieza con "Filtros…" no es el botón.
@@ -1355,7 +1401,8 @@ async function _aplicarFiltroAlias(alias) {
   clickElement(aplicar);
   const soloEse = () => { const p = _filasInforme(); return p.length > 0 && p.every(f => String(f.alias).toLowerCase() === alias); };
   const vacio = () => _filasInforme().length === 0 && /no hay|sin resultados|no se encontr|sin datos|no data/i.test(normalizeText((document.querySelector('table') || document.body).innerText || ''));
-  const ok = await _esperarQue(() => (soloEse() && _filasInforme().map(f => f.fecha + f.alias + f.cantidad).join('|') !== antes) || soloEse() || vacio(), 10000);
+  const ok = await _esperarQue(() => cortar() || (soloEse() && _filasInforme().map(f => f.fecha + f.alias + f.cantidad).join('|') !== antes) || soloEse() || vacio(), 10000);
+  if (cortar()) return { ok: true };
   if (!ok) return { ok: false, message: 'El informe no mostró el resultado del filtro por alias.' };
   await delay(400);
   return { ok: true, vacio: vacio() && !soloEse() };
@@ -1379,7 +1426,8 @@ const api = {
   iniciarSesion,
   estadoPagina: status,
   recuperarFlujo: async () => { await recuperarFlujoPendiente(); return status(); },
-  abortarOperacion: () => { _abortOperacion = true; return { ok: true, message: 'Freno solicitado.' }; }
+  abortarOperacion: () => { _abortOperacion = true; return { ok: true, message: 'Freno solicitado.' }; },
+  soltarLectura: () => { _soltadas = _lecturas; return { ok: true }; }
 };
 const METODOS_OPERACION = new Set(['buscarUsuario', 'cargarSaldo', 'retirarSaldo', 'crearUsuario', 'cambiarClave', 'guardarWhatsappOficina']);
 // Lecturas que mueven la ventana de pantalla: suben el contador (así el watchdog no recarga a mitad) pero NO

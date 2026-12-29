@@ -102,6 +102,16 @@ api.abrirModalRetiroV2 = function(id, opts){
   const S = (deps.window.V154P && Array.isArray(deps.V154P.solicitudes)) ? deps.V154P.solicitudes : [];
   const s = S.find(function(x){ return String(x.ID||x.SOLICITUD_ID||x.ID_SOLICITUD)===String(id); });
   if(!s){ deps.toast('Solicitud no encontrada','red'); return; }
+  deps.withdrawalState.current = _rv2EstadoInicial(s, id, opts);
+  // SIN pre-selección: los montos arrancan en 0 y los pone el operador. Pre-seleccionar el reparto
+  // sugerido hacía que se pagara de más sin querer — un retiro de 1M salió por 821.778 porque el
+  // modal ya venía con una segunda billetera tildada en 321.778 que nadie eligió.
+  _rv2Render();
+  deps._rv2LeerSaldo();
+};
+
+// El estado de un retiro en el motor del Parcial. Lo usan esta ventana y el cartel nuevo de Aprobar.
+function _rv2EstadoInicial(s, id, opts){
   let meta={}; try{ meta=(typeof s.METADATA==='object'?s.METADATA:JSON.parse(s.METADATA||'{}'))||{}; }catch(_e){}
   const declarado = Math.abs(Number(String(s.MONTO_REAL||s.MONTO_DECLARADO||0).toString().replace(/[^\d.-]/g,''))||0);
   const restante = (meta.monto_restante!=null) ? Number(meta.monto_restante) : declarado;
@@ -111,7 +121,7 @@ api.abrirModalRetiroV2 = function(id, opts){
   // lo tomaba como "sin dato" y volvía a mostrar la deuda entera → el retiro quedaba en proceso
   // pidiendo de nuevo lo que ya se pagó.
   const objetivo = (meta.monto_restante!=null) ? Math.max(0, Number(meta.monto_restante)||0) : declarado;
-  deps.withdrawalState.current = {
+  return {
     id:id, usuario:String(s.USUARIO||''), titular:String(s.TITULAR||s.NOMBRE_COMPLETO||''),
     solicitud:s, metadata:meta,
     cbu:String(s.CBU||s.CVU||s.CBU_ALIAS||s.DESTINO||'').trim(),
@@ -130,11 +140,37 @@ api.abrirModalRetiroV2 = function(id, opts){
     _motivoEditado: !!(meta.motivo_ajuste != null && String(meta.motivo_ajuste).trim()),
     _motivoAvisado: String(meta.motivo_ajuste || '')
   };
-  // SIN pre-selección: los montos arrancan en 0 y los pone el operador. Pre-seleccionar el reparto
-  // sugerido hacía que se pagara de más sin querer — un retiro de 1M salió por 821.778 porque el
-  // modal ya venía con una segunda billetera tildada en 321.778 que nadie eligió.
-  _rv2Render();
-  deps._rv2LeerSaldo();
+}
+
+// El cartel nuevo de Aprobar (cartel-aprobar.js) paga por acá lo que no es un retiro entero de una sola
+// billetera: una parte, lo que falta de un parcial, o repartido entre varias. Es el mismo camino del Parcial
+// (_rv2Aprobar: busca al jugador, saca las fichas, Chunior, billeteras, historial y cierre), sin su ventana:
+// las billeteras y los montos ya los eligió el operador tocando la billetera de la que salió la plata.
+// pagos: [{ bid, monto }]. opts.notaInterna va sólo a las notas del historial, nunca al jugador.
+// opts.saldo: las fichas recién leídas por el cartel. opts.alVolver: si el pago vuelve atrás sin mover
+// plata (Agentes dijo que no), se llama en lugar de abrir esta ventana.
+api.nodoRetiroPagarCon = async function(id, pagos, opts){
+  opts = opts || {};
+  const S = (deps.window.V154P && Array.isArray(deps.V154P.solicitudes)) ? deps.V154P.solicitudes : [];
+  const s = S.find(function(x){ return String(x.ID||x.SOLICITUD_ID||x.ID_SOLICITUD)===String(id); });
+  if(!s){ deps.toast('Solicitud no encontrada','red'); return { ok:false }; }
+  const previo = deps.withdrawalState.current;
+  if(previo && previo._pagando){ deps.toast('Hay otro retiro en curso. Esperá y tocá de nuevo.','yellow'); return { ok:false }; }
+  if(typeof deps.window._rv2Aprobar !== 'function'){ deps.toast('Falta el pago por partes en este NODO.','red'); return { ok:false }; }
+  api.cerrarRetiroV2();
+  const st = _rv2EstadoInicial(s, id, { modoParcial:true });
+  st.sinVentana = true;
+  st.notaInterna = String(opts.notaInterna || '').trim().slice(0, 300);
+  st.alVolver = typeof opts.alVolver === 'function' ? opts.alVolver : null;
+  (pagos || []).forEach(function(p){
+    const bid = String((p && p.bid) || ''), m = Math.abs(Number(p && p.monto) || 0);
+    if(bid && m > 0){ st.sel[bid] = true; st.montos[bid] = m; }
+  });
+  if(opts.saldo != null && Number.isFinite(Number(opts.saldo))) st.saldoReal = Number(opts.saldo);
+  deps.withdrawalState.current = st;
+  try{ await deps.window._rv2Aprobar(); }
+  finally{ if(deps.withdrawalState.current === st && !st._pagando) deps.withdrawalState.current = null; }
+  return { ok:true };
 };
 
 // Billeteras utilizables para pagar: excluye error/promos/REFERIDOS, y oculta las que
@@ -557,6 +593,13 @@ api._rv2SetMotivoAjuste = function(v){
 
 function _rv2Render(){
   const st = deps.withdrawalState.current; if(!st) return;
+  // Lo paga el cartel nuevo de Aprobar, sin esta ventana. Si el pago vuelve atrás antes de mover plata,
+  // vuelve ese cartel, no esta ventana.
+  if(st.sinVentana){
+    deps.withdrawalState.current = null;
+    try{ if(typeof st.alVolver === 'function') st.alVolver(); }catch(_e){}
+    return;
+  }
   const el = _rv2Modal();
   if(st.fase==='confirmar'){ deps._rv2RenderConfirmar(); return; }
   const bils = _rv2BilsUsables(st.objetivo);

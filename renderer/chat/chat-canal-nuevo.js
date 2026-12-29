@@ -147,6 +147,7 @@
       last: ultimo ? { origen: deOperador ? ultimoDe : 'USUARIO', auto:s.ultimo_auto, operador:s.ultimo_operador||'', usuario: usuario, mensaje: ultimo, fecha: fechaUltimo } : null,
       _canalNuevo: true,
       _chatId: S(s.chat_id || s.id || ''),
+      _sesionId: Number(s.sesion_id || 0) || 0,
       _beta: s._beta === true,
       _betaPc: s._betaPc,
       _unreadServidor: s._beta ? (window.NodoBetaChat?.count(s.chat_id) ?? Number(s.sin_leer)) : undefined

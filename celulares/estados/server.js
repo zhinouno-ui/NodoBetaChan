@@ -8,6 +8,8 @@
  *  - Sin cuentas: la PC entra directo, los celulares por USB también (adb reverse) y los demás
  *    se vinculan una sola vez con el link de la oficina; cada uno se puede revocar.
  *  - Una PC puede hacer de "central" y compartir carpetas con las otras oficinas.
+ *  - Adentro de NODO operativo (NC_MODO=nodo; Juan, 29/12) corre en la PC del operador y sin ADB: los celulares son
+ *    los del enlace de siempre (:8000) y cada uno recibe los flyers en su navegador (public/en-el-celular.js).
  */
 const http = require('http');
 const https = require('https');
@@ -32,7 +34,14 @@ const ARCH_PID = path.join(DATA, 'server.pid');
 const ARCH_PUERTO = path.join(DATA, 'puerto.txt');
 const DIR_PUBLIC = path.join(RAIZ, 'public');
 const SUPERVISADO = process.env.GALERIA_SUPERVISADO === '1';
+// En NODO entra sólo la ventana que abrió NODO, con la llave que le dio (otra página de esta PC no puede).
+const EN_NODO = process.env.NC_MODO === 'nodo';
+const LLAVE = process.env.NC_LLAVE || '';
+const NO_EN_NODO = /^\/(?:vincular|sw\.js|api\/(?:adb|cel|dispositivos|clave|oficinas|compartida|yo)(?:\/.*)?|api\/sistema\/reiniciar)$/;
 const MAX_SUBIDA = 1024 * 1024 * 1024;
+// En NODO los flyers llegan por el menú Compartir de Android: otros formatos, o más de 50 MB, no pasan. Se frena al subirlos
+// y no al publicar, porque si no la rotación los reparte y falla en cada celular.
+const COMPARTIBLE = /\.(jpe?g|jfif|png|webp|gif|mp4|m4v|webm)$/i, MAX_COMPARTIR = 48e6;
 const PREFIJO_ESPEJO = 'Central - ';
 
 const TIPOS = {
@@ -48,6 +57,8 @@ const ESTATICOS = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/telefonos.js': ['telefonos.js', 'text/javascript; charset=utf-8'],
+  '/en-el-celular.js': ['en-el-celular.js', 'text/javascript; charset=utf-8'],
   '/estilo.css': ['estilo.css', 'text/css; charset=utf-8'],
   '/sw.js': ['sw.js', 'text/javascript; charset=utf-8'],
   '/icono.svg': ['icono.svg', 'image/svg+xml'],
@@ -380,6 +391,7 @@ function renombrarCarpeta(viejo, nuevoRaw) {
   db.carpetas[nuevo] = db.carpetas[viejo];
   delete db.carpetas[viejo];
   for (const f of Object.values(db.fotos)) if (f.carpeta === viejo) f.carpeta = nuevo;
+  if (db.config.porDia) db.config.porDia.orden = db.config.porDia.orden.map(n => (n === viejo ? nuevo : n));
   return nuevo;
 }
 
@@ -444,14 +456,19 @@ let tCompletar = null;
 function programarCompletar() { clearTimeout(tCompletar); tCompletar = setTimeout(() => completarPlan('cambios'), 1500); }
 // Fotos en rotación la última vez que se armó: si aparecen nuevas, se mezclan en los turnos que faltan.
 let poolAnterior = null;
+let tocabanAntes = null; // qué carpeta le tocaba a cada día: si cambia, se rearman los turnos que faltan
 function idsEnPool() { return new Set(Object.values(db.fotos).filter(f => rot.enPool(db, f)).map(f => f.id)); }
 function completarPlan(motivo) {
   clearTimeout(tCompletar);
+  tCompletar = null;
   try {
     const pool = idsEnPool();
     const hayNuevas = !!poolAnterior && [...pool].some(id => !poolAnterior.has(id));
     poolAnterior = pool;
-    const r = rot.generar(db, { modo: hayNuevas ? 'mezclar' : 'completar', dias: db.config.horizonteDias });
+    const tocan = rot.carpetasPorDia(db, rot.fechaStr(new Date()), db.config.horizonteDias || 7);
+    const otroOrden = !!tocabanAntes && Object.entries(tocan).some(([f, c]) => f in tocabanAntes && tocabanAntes[f] !== c);
+    tocabanAntes = tocan;
+    const r = rot.generar(db, { modo: hayNuevas || otroOrden ? 'mezclar' : 'completar', dias: db.config.horizonteDias });
     if (r.cambios) {
       db.ultimaGeneracion = { cuando: Date.now(), modo: r.modo, motivo, avisos: r.avisos, relajadas: r.relajadas, cortos: r.cortos, slots: r.slots };
       guardar();
@@ -509,7 +526,10 @@ function aplicarConfig(n) {
       if (!nombre) continue;
       const id = /^[a-z0-9]{1,12}$/.test(l.id || '') && !ls.some(x => x.id === l.id) ? l.id : 'l' + crypto.randomBytes(3).toString('hex');
       const previa = c.lineas.find(x => x.id === id);
-      ls.push({ id, nombre, serial: typeof l.serial === 'string' ? l.serial.trim().slice(0, 64) : (previa?.serial || '') });
+      ls.push({
+        id, nombre, serial: typeof l.serial === 'string' ? l.serial.trim().slice(0, 64) : (previa?.serial || ''),
+        ...(previa?.estados === false ? { estados: false } : {}), ...(previa?.oculta ? { oculta: true } : {}),
+      });
     }
     if (!ls.length) throw fallo('Tiene que haber al menos una línea');
     const ids = new Set(ls.map(l => l.id));
@@ -682,7 +702,7 @@ async function tick() {
       ultimaSyncIntento = Date.now();
       sincronizarCentral().catch(e => log(e.message));
     }
-    if (!c.adbAutoReverse && !c.autoEnviar) return;
+    if (EN_NODO || (!c.adbAutoReverse && !c.autoEnviar)) return;
     const a = adb.encontrar(c.adbRuta);
     if (!a) return;
     const online = new Set((await adb.dispositivos(a.ruta)).filter(d => d.estado === 'device').map(d => d.serial));
@@ -737,6 +757,7 @@ function estadoPublico(req) {
     admin: !!req.admin,
     yo: req.dispositivo ? { id: req.dispositivo.id, nombre: req.dispositivo.nombre, admin: !!req.dispositivo.admin } : null,
     supervisado: SUPERVISADO,
+    enNodo: EN_NODO,
     puerto: PUERTO,
     config,
     carpetas: Object.entries(db.carpetas).map(([nombre, c]) => ({ nombre, ...c })),
@@ -744,6 +765,7 @@ function estadoPublico(req) {
     plan: db.plan,
     generacion: db.ultimaGeneracion,
     resumen: rot.resumen(db),
+    ...(db.config.porDia?.activa ? { tocan: rot.carpetasPorDia(db, rot.fechaStr(ahora), 35) } : {}),
   };
   if (req.admin) {
     Object.assign(out, { clave: db.clave, red: direccionesRed(), datos: DATA, sync: db.ultimaSync });
@@ -756,7 +778,10 @@ function estadoPublico(req) {
 }
 
 ruta('GET', '/api/ping', (req, res) => json(res, 200, { ok: true, app: 'galeria-estados', version: VERSION }));
-ruta('GET', '/api/estado', (req, res) => json(res, 200, estadoPublico(req)));
+ruta('GET', '/api/estado', (req, res) => {
+  if (tCompletar) completarPlan('cambios'); // lo recién subido ya sale repartido, sin esperar al próximo refresco
+  json(res, 200, estadoPublico(req));
+});
 
 ruta('PUT', '/api/subir', async (req, res, url) => {
   // Lo que sube un celular (por USB o vinculado) queda en 'Para revisar' y fuera de la rotación: el operador
@@ -770,6 +795,11 @@ ruta('PUT', '/api/subir', async (req, res, url) => {
     if (!porTipo) { req.resume(); throw fallo(`Tipo de archivo no permitido (${e || 'sin extensión'})`); }
     original += porTipo;
     e = porTipo;
+  }
+  if (EN_NODO) {
+    const peso = Number(req.headers['content-length']) || 0;
+    const no = !COMPARTIBLE.test(original) ? `el celular no comparte archivos ${e}. Subilo en JPG o MP4` : peso > MAX_COMPARTIR ? `pesa ${Math.round(peso / 1e6)} MB y el celular acepta hasta ${MAX_COMPARTIR / 1e6}` : '';
+    if (no) { req.resume(); throw fallo(no); }
   }
   const existente = carpetaExistente(carpeta);
   if (existente && esEspejo(existente)) { req.resume(); throw fallo('Esa carpeta viene de la central; subí las fotos en la central.'); }
@@ -785,7 +815,7 @@ ruta('PUT', '/api/subir', async (req, res, url) => {
   if (dup) { fs.rmSync(tmp, { force: true }); return json(res, 200, { duplicada: true, foto: fotoPublica(dup) }); }
   const archivo = nombreLibreSync(dirCarpeta(real), limpiarNombreArchivo(original));
   fs.renameSync(tmp, path.join(dirCarpeta(real), archivo));
-  const f = { id, carpeta: real, archivo, nombre: original, tam: datos.tam, crc: datos.crc, sha1: datos.sha1, subido: Date.now(), tipo: tipoDe(archivo), w: 0, h: 0, thumb: 0, pausada: false, fija: false, por: req.dispositivo?.nombre || (req.usb ? 'Celular USB' : esLocal(req) ? 'PC' : '') };
+  const f = { id, carpeta: real, archivo, nombre: original, tam: datos.tam, crc: datos.crc, sha1: datos.sha1, subido: Date.now(), tipo: tipoDe(archivo), w: 0, h: 0, thumb: 0, pausada: false, fija: false, por: (EN_NODO && String(url.searchParams.get('por') || '').trim().slice(0, 40)) || req.dispositivo?.nombre || (req.usb ? 'Celular USB' : esLocal(req) ? 'PC' : '') };
   db.fotos[id] = f;
   guardar();
   if (db.carpetas[real]?.rot) programarCompletar();
@@ -980,8 +1010,89 @@ ruta('POST', '/api/plan/poner', async (req, res) => {
   guardar();
   json(res, 200, { ok: true });
 });
+// Los mismos flyers en ese turno de todos los celulares (menos los que ya se mandaron o publicaron).
+ruta('POST', '/api/plan/copiar', async (req, res) => {
+  if (!EN_NODO) return noEncontrado(res); // en NODO Celulares las líneas son de varias oficinas
+  const b = await leerJson(req);
+  const s = rot.datosSlot(db, b.linea, b.fecha, b.turno);
+  const fotos = (rot.obtenerSlot(db, s.linea, s.fecha, s.turno)?.fotos || []).filter(id => db.fotos[id]);
+  if (!fotos.length) throw fallo('Ese turno no tiene flyers');
+  let copiados = 0, salteados = 0;
+  for (const l of db.config.lineas) {
+    if (l.id === s.linea || !rot.subeEstados(l)) continue;
+    const slot = rot.obtenerSlot(db, l.id, s.fecha, s.turno);
+    if (rot.slotFijo(slot)) { salteados++; continue; }
+    rot.escribirSlot(db, l.id, s.fecha, s.turno, { ...(slot || {}), fotos: fotos.slice(), manual: true });
+    copiados++;
+  }
+  guardar();
+  json(res, 200, { copiados, salteados });
+});
+
+// En NODO cada celular del enlace de siempre es una línea, con el nombre que ya le puso la encargada: no se cargan a
+// mano. Un celular que falta un rato no se saca: conserva sus turnos para cuando vuelva.
+const idDeCelular = serial => 'c' + crypto.createHash('sha1').update(serial).digest('hex').slice(0, 10);
+const ES_LINEA = /^(PRINCIPAL|SOP)/i; // los demás (DEMONTE1, LUGONES MP) son de billeteras: no suben estados salvo que lo pidan
+function vaciarTurnosDe(linea) {
+  const hoy = rot.fechaStr(new Date());
+  for (const [fecha, slots] of Object.entries(db.plan[linea] || {})) {
+    if (fecha < hoy) continue;
+    for (const [turno, slot] of Object.entries(slots)) if (!rot.slotFijo(slot)) rot.escribirSlot(db, linea, fecha, turno, null);
+  }
+}
+ruta('POST', '/api/nodo/celulares', async (req, res) => {
+  if (!EN_NODO) return noEncontrado(res);
+  const b = await leerJson(req);
+  const lista = (Array.isArray(b.celulares) ? b.celulares : []).slice(0, 80)
+    .map(c => ({ serial: String(c?.serial || '').trim().slice(0, 64), nombre: String(c?.nombre || '').trim().slice(0, 40), oculta: c?.visible === false }))
+    .filter(c => c.serial && c.nombre);
+  if (!lista.length) throw fallo('Faltan los celulares');
+  const hayLineas = lista.some(c => ES_LINEA.test(c.nombre));
+  const ls = db.config.lineas.filter(l => l.serial); // la de fábrica ("Celular 1") no es ningún celular
+  let cambio = ls.length !== db.config.lineas.length;
+  for (const c of lista) {
+    const id = idDeCelular(c.serial);
+    const l = ls.find(x => x.id === id);
+    if (!l) ls.push({ id, nombre: c.nombre, serial: c.serial, estados: !hayLineas || ES_LINEA.test(c.nombre), oculta: c.oculta });
+    else if (l.nombre === c.nombre && !!l.oculta === c.oculta) continue;
+    else Object.assign(l, { nombre: c.nombre, oculta: c.oculta });
+    if (c.oculta) vaciarTurnosDe(id);
+    cambio = true;
+  }
+  if (cambio) { db.config.lineas = ls; guardar(); completarPlan('celulares'); }
+  json(res, 200, { cambio });
+});
+// Un día, una carpeta: cuáles y en qué orden. Al activarlo empieza hoy por la primera. Lo ya publicado, mandado o puesto a mano queda.
+const DE_CADA_DIA = ['Explicación del panel', 'Flyers comunes', 'Premios'];
+ruta('POST', '/api/nodo/por-dia', async (req, res) => {
+  if (!EN_NODO) return noEncontrado(res);
+  const b = await leerJson(req), antes = db.config.porDia || { activa: false, desde: '', orden: [] }, hoy = rot.fechaStr(new Date());
+  let orden = Array.isArray(b.orden) ? b.orden.map(String) : antes.orden;
+  if (b.crear) for (const n of DE_CADA_DIA) { const c = db.carpetas[asegurarCarpeta(n)]; c.rot = true; if (!orden.some(x => x.toLowerCase() === n.toLowerCase())) orden = orden.concat(carpetaExistente(n)); }
+  orden = [...new Set(orden)].filter(n => db.carpetas[n] && n !== PARA_REVISAR).slice(0, 12);
+  for (const n of orden) db.carpetas[n].rot = true;
+  const activa = 'activa' in b ? !!b.activa : antes.activa;
+  db.config.porDia = { activa, orden, desde: activa && !antes.activa ? hoy : antes.desde || hoy };
+  // "Que hoy le toque a ésta": se corre desde cuándo se cuenta, el orden no cambia.
+  if (orden.includes(b.hoy)) db.config.porDia.desde = rot.sumarDias(hoy, -orden.indexOf(b.hoy));
+  guardar();
+  const r = completarPlan('una carpeta por día');
+  json(res, 200, { ok: true, cambios: r ? r.cambios : 0 });
+});
+ruta('POST', '/api/nodo/sube-estados', async (req, res) => {
+  if (!EN_NODO) return noEncontrado(res);
+  const b = await leerJson(req);
+  const l = lineaPorId(b.linea);
+  l.estados = !!b.sube;
+  if (!l.estados) vaciarTurnosDe(l.id);
+  guardar();
+  completarPlan('celulares');
+  json(res, 200, { ok: true });
+});
+
 // Al marcar un turno como publicado, sus flyers se borran del celular (si está activado en Ajustes).
 async function borrarPublicados(lineaId, fecha, turnoId) {
+  if (EN_NODO) return; // en NODO los flyers no quedan en el celular
   const linea = db.config.lineas.find(l => l.id === lineaId);
   if (!linea || !linea.serial) return;
   const prefijo = `est_${fecha.replace(/-/g, '')}_${turnoId.replace(/[^a-z0-9]/gi, '')}_`;
@@ -1000,6 +1111,7 @@ ruta('POST', '/api/plan/marcar', async (req, res) => {
   if (b.publicado && db.config.borrarAlPublicar) borrarPublicados(s.linea, s.fecha, s.turno);
   if (req.admin) {
     if ('bloqueado' in b) slot.bloqueado = !!b.bloqueado;
+    if ('enviado' in b) slot.enviado = b.enviado ? Date.now() : 0; // NODO los mostró en el celular
     if (b.liberar) { slot.publicado = 0; slot.enviado = 0; slot.bloqueado = false; delete slot.errorEnvio; }
   }
   guardar();
@@ -1240,6 +1352,14 @@ async function manejar(req, res) {
   const url = new URL(req.url, 'http://local');
   const p = url.pathname;
   const local = esLocal(req);
+  if (EN_NODO) {
+    if (!iguales(cookies(req).nodo_llave, LLAVE)) {
+      if (!iguales(url.searchParams.get('llave'), LLAVE)) { req.resume(); return json(res, 403, { error: 'Los Estados se abren desde NODO.' }); }
+      res.writeHead(302, { 'Set-Cookie': `nodo_llave=${LLAVE}; Path=/; HttpOnly; SameSite=Strict`, Location: '/' });
+      return res.end();
+    }
+    if (NO_EN_NODO.test(p)) { req.resume(); return noEncontrado(res); }
+  }
   req.usb = local && esMovilUA(req); // celular conectado por adb reverse: operador, sin vincular
   req.dispositivo = dispositivoDe(req);
   req.admin = (local && !req.usb) || !!req.dispositivo?.admin;
@@ -1269,7 +1389,7 @@ async function manejar(req, res) {
 }
 
 // ---------------------------------------------------------------- arranque
-const PUERTO = Number(process.env.PORT) || db.config.puerto || 8787;
+const PUERTO = EN_NODO ? 0 : Number(process.env.PORT) || db.config.puerto || 8787; // en NODO, cualquiera libre
 
 const server = http.createServer(async (req, res) => {
   try { await manejar(req, res); }
@@ -1307,16 +1427,19 @@ server.on('error', async e => {
 });
 
 // HOST=127.0.0.1 cuando la galería va detrás de otro portero (NODO Celulares): sólo esta PC llega directo.
-server.listen(PUERTO, process.env.HOST || undefined, () => {
-  try { fs.writeFileSync(ARCH_PID, String(process.pid)); fs.writeFileSync(ARCH_PUERTO, String(PUERTO)); } catch { /* sin pid */ }
-  log(`Galería de Estados ${VERSION} lista en http://localhost:${PUERTO}  (datos: ${DATA})`);
-  for (const d of direccionesRed()) log(`  link de la oficina (${d.interfaz}): http://${d.ip}:${PUERTO}/vincular?c=${db.clave}`);
+server.listen(PUERTO, EN_NODO ? '127.0.0.1' : process.env.HOST || undefined, () => {
+  const puerto = server.address().port;
+  try { fs.writeFileSync(ARCH_PID, String(process.pid)); fs.writeFileSync(ARCH_PUERTO, String(puerto)); } catch { /* sin pid */ }
+  if (process.parentPort) process.parentPort.postMessage({ tipo: 'listo', puerto });
+  log(`Galería de Estados ${VERSION} lista en http://localhost:${puerto}  (datos: ${DATA})`);
+  if (!EN_NODO) for (const d of direccionesRed()) log(`  link de la oficina (${d.interfaz}): http://${d.ip}:${PUERTO}/vincular?c=${db.clave}`);
   reescanear().catch(e => log('Reescaneo falló', e)).finally(() => { ultimoDia = rot.fechaStr(new Date()); podarPlan(); completarPlan('inicio'); });
   setTimeout(tick, 4000);
   setInterval(tick, 30000);
 });
 
 function salir() { try { if (tGuardar) guardarYa(); } catch { /* nada */ } process.exit(0); }
+if (process.parentPort) process.parentPort.on('message', e => { if (e.data?.tipo === 'salir') salir(); }); // se cerró la ventana de NODO
 process.on('SIGINT', salir);
 process.on('SIGTERM', salir);
 process.on('exit', () => { try { if (tGuardar) guardarYa(); fs.rmSync(ARCH_PID, { force: true }); } catch { /* nada */ } });

@@ -41,13 +41,35 @@ const GRUPOS = [
   { titulo: 'Sin marcar', es: c => !c.marca },
 ];
 
-// WhatsApp: la pantalla se abre en el mismo clic (si no, el navegador la frena) y WhatsApp se abre en el celular.
-async function abrirWhatsapp(serial, boton) {
+// Abre la pantalla del celular y, en el celular, la app: 'whatsapp' o 'billetera' (la que tenga instalada:
+// Mercado Pago, Ualá…), o una billetera puntual ('mercadopago', 'uala'…). La pantalla se abre en el mismo
+// clic (si no, el navegador la frena). NODO llama a esta misma función para abrir la billetera de un retiro o
+// el WhatsApp de una línea caída.
+async function abrirEnCelular(serial, app) {
   verPantalla(serial);
+  try {
+    const r = await pedir('/api/app', { serial, app });
+    return { ok: true, app: r.app || app, nombre: r.nombre || '' };
+  } catch (e) {
+    return { ok: false, error: e.message || 'No se pudo abrir la aplicación en el celular' };
+  }
+}
+window.abrirEnCelular = abrirEnCelular;
+
+async function botonApp(serial, app, boton) {
   boton.disabled = true;
-  try { await pedir('/api/whatsapp', { serial }); }
-  catch (e) { avisar(e.message || 'No se pudo abrir WhatsApp'); }
-  finally { boton.disabled = false; }
+  try {
+    const r = await abrirEnCelular(serial, app);
+    if (!r.ok) avisar(r.error);
+  } finally { boton.disabled = false; }
+}
+
+// Para qué sirve cada celular, según la marca que le puso el encargado: las líneas (principal) abren
+// WhatsApp y las billeteras abren la app de la billetera. Sin marca, los dos.
+function usosDe(c) {
+  const m = String(c.marca || '');
+  const p = m.includes('principal'), b = m.includes('billetera');
+  return p || b ? [p && 'whatsapp', b && 'billetera'].filter(Boolean) : ['whatsapp', 'billetera'];
 }
 
 function tarjeta(c) {
@@ -62,14 +84,22 @@ function tarjeta(c) {
       <option value="principal"${c.marca === 'principal' ? ' selected' : ''}>Principal</option>
       <option value="billetera"${c.marca === 'billetera' ? ' selected' : ''}>Billetera</option>
       <option value="principal+billetera"${c.marca === 'principal+billetera' ? ' selected' : ''}>Principal y billetera</option>
-    </select>` : '';
+    </select>
+    <label class="asignacion">Oficina
+      <select data-asignar="${esc(c.serial)}" title="Qué oficina puede usar este celular">
+        <option value="">Sin asignar</option>
+        ${(datos.perfiles || []).map(p => `<option value="${esc(p.id)}"${c.perfilId === p.id ? ' selected' : ''}>${esc(p.nombre)}</option>`).join('')}
+      </select>
+    </label>` : '';
   return `<div class="cel${c.conectado ? '' : ' apagado'}">
     <div class="fila"><span class="nombre" title="${esc(c.nombre)}">${esc(c.nombre)}</span>${estado}</div>
     ${c.modelo && c.modelo !== c.nombre ? `<span class="modelo">${esc(c.modelo)}</span>` : ''}
     ${extra}
     <div class="botones">
       <button class="primario" data-ver="${esc(c.serial)}"${c.conectado ? '' : ' disabled'}>Ver pantalla</button>
-      ${ENCARGADO ? '' : `<button class="wsp" data-wsp="${esc(c.serial)}"${c.conectado ? '' : ' disabled'} title="Abre la pantalla y WhatsApp en el celular">WhatsApp</button>`}
+      ${ENCARGADO ? '' : usosDe(c).map(u => u === 'whatsapp'
+        ? `<button class="wsp" data-app="whatsapp" data-serial="${esc(c.serial)}"${c.conectado ? '' : ' disabled'} title="Abre la pantalla y WhatsApp en el celular">WhatsApp</button>`
+        : `<button class="billetera" data-app="billetera" data-serial="${esc(c.serial)}"${c.conectado ? '' : ' disabled'} title="Abre la pantalla y la billetera del celular (Mercado Pago, Ualá…)">Billetera</button>`).join('')}
     </div>
   </div>`;
 }
@@ -82,7 +112,7 @@ function dibujar() {
   if ($('cuentaMal')) { $('cuentaMal').hidden = !mal; $('cuentaMal').textContent = `${mal} sin conexión`; }
   $('oficina').textContent = datos.oficina || '';
   if (!datos.celulares.length) {
-    $('listas').innerHTML = `${ENCARGADO ? '' : '<h2>Celulares</h2>'}<div class="vacio" style="margin-top:12px">${ENCARGADO ? 'No hay celulares conectados a esta PC. Conectalos por cable con la depuración USB activada, o por Wi-Fi con la dirección de arriba.' : 'Todavía no hay celulares conectados en la PC del encargado.'}</div>`;
+    $('listas').innerHTML = `${ENCARGADO ? '' : '<h2>Celulares</h2>'}<div class="vacio" style="margin-top:12px">${ENCARGADO ? 'No hay celulares conectados a esta PC. Conectalos por cable con la depuración USB activada, o por Wi-Fi con la dirección de arriba.' : 'Esta oficina todavía no tiene celulares. El encargado los asigna desde NODO Celulares.'}</div>`;
     return;
   }
   // Un celular con las dos marcas aparece en los dos grupos: abre la misma pantalla.
@@ -102,6 +132,29 @@ function dibujarEstado(e) {
       <code>${esc(x.url)}</code>
       <button data-copiar="${esc(x.url)}">Copiar</button>
     </div>`).join('') || '<div class="vacio">Sin enlaces todavía.</div>';
+  $('perfiles').innerHTML = (e.perfiles || []).map(p => {
+    const enlaces = p.enlaces || [];
+    const recomendado = enlaces.find(x => x.tipo === 'tailscale') || enlaces.find(x => x.tipo === 'internet') || enlaces[0];
+    const tituloRecomendado = recomendado?.tipo === 'tailscale'
+      ? `Tailscale · ${esc(recomendado.interfaz)}`
+      : recomendado?.tipo === 'internet' ? 'Internet' : recomendado ? `Red · ${esc(recomendado.interfaz)}` : '';
+    const enlaceRecomendado = recomendado ? `<div class="enlace recomendado">
+      <span class="etiqueta">Recomendado · ${tituloRecomendado}</span><code>${esc(recomendado.url)}</code>
+      <button class="primario" data-copiar="${esc(recomendado.url)}">Copiar recomendado</button>
+    </div>` : '';
+    const links = enlaces.filter(x => x !== recomendado).map(x => {
+      const tipo = x.tipo === 'internet' ? 'Desde cualquier lugar' : x.tipo === 'tailscale' ? `Tailscale (${esc(x.interfaz)})` : `Red (${esc(x.interfaz)})`;
+      return `<div class="enlace"><span class="etiqueta">${tipo}</span><code>${esc(x.url)}</code><button data-copiar="${esc(x.url)}">Copiar enlace</button></div>`;
+    }).join('');
+    return `<section class="perfil">
+      <div class="perfil-cabecera"><strong>${esc(p.nombre)}</strong><span class="pastilla">${p.cantidad} celular${p.cantidad === 1 ? '' : 'es'}</span></div>
+      <div class="perfil-enlaces">${enlaceRecomendado}${links || (!enlaceRecomendado ? '<div class="vacio">No se detectaron direcciones de red activas.</div>' : '')}</div>
+      <div class="acciones perfil-acciones">
+        <button data-perfil-renovar="${esc(p.id)}">Renovar enlace</button>
+        <button data-perfil-eliminar="${esc(p.id)}"${e.perfiles.length <= 1 ? ' disabled' : ''}>Eliminar oficina</button>
+      </div>
+    </section>`;
+  }).join('') || '<div class="vacio">No hay oficinas. Agregá una para generar un enlace.</div>';
 }
 
 async function refrescar() {
@@ -123,8 +176,56 @@ document.addEventListener('click', async ev => {
   if (!b) return;
   try {
     if (b.dataset.ver) return verPantalla(b.dataset.ver);
-    if (b.dataset.wsp) return abrirWhatsapp(b.dataset.wsp, b);
+    if (b.dataset.app && b.dataset.serial) return botonApp(b.dataset.serial, b.dataset.app, b);
     if (b.dataset.copiar) { await navigator.clipboard.writeText(b.dataset.copiar); return avisar('Copiado'); }
+    if (b.id === 'btnPerfilCrear') {
+      const nombre = $('perfilNombre').value.trim();
+      if (!nombre) return avisar('Escribí el nombre de la oficina.');
+      b.disabled = true;
+      await pedir('/api/perfil', { nombre });
+      $('perfilNombre').value = '';
+      avisar('Oficina agregada');
+      return;
+    }
+    if (b.dataset.perfilRenovar) {
+      if (!confirm('El enlace actual dejará de servir. Compartí el nuevo enlace con esa oficina. ¿Renovarlo?')) return;
+      b.disabled = true;
+      await pedir('/api/perfil/renovar', { id: b.dataset.perfilRenovar });
+      avisar('Enlace renovado');
+      return;
+    }
+    if (b.dataset.perfilEliminar) {
+      const nombre = (datos.perfiles || []).find(p => p.id === b.dataset.perfilEliminar)?.nombre || 'esta oficina';
+      if (!confirm(`Se invalidará su enlace y sus celulares quedarán sin asignar. ¿Eliminar ${nombre}?`)) return;
+      b.disabled = true;
+      await pedir('/api/perfil/eliminar', { id: b.dataset.perfilEliminar });
+      avisar('Oficina eliminada');
+      return;
+    }
+    if (b.id === 'btnEmparejar') {
+      const direccion = $('dirEmparejar').value.trim();
+      const codigo = $('codigoEmparejar').value.trim();
+      const puertoDepuracion = $('puertoDepuracion').value.trim();
+      b.disabled = true;
+      const r = await pedir('/api/emparejar', { direccion, codigo, puertoDepuracion });
+      avisar(r.mensaje || 'Emparejamiento completado');
+      $('codigoEmparejar').value = '';
+      if (r.conectado) { $('dirEmparejar').value = ''; $('puertoDepuracion').value = ''; }
+      return;
+    }
+    if (b.id === 'btnConectarEmparejado') {
+      const direccion = $('dirEmparejar').value.trim();
+      const puerto = $('puertoDepuracion').value.trim();
+      const corte = direccion.lastIndexOf(':');
+      if (corte < 1 || !puerto) return avisar('Escribí el puerto de depuración que muestra el celular.');
+      b.disabled = true;
+      await pedir('/api/conectar', { direccion: `${direccion.slice(0, corte)}:${puerto}` });
+      $('dirEmparejar').value = '';
+      $('puertoDepuracion').value = '';
+      $('codigoEmparejar').value = '';
+      avisar('Celular conectado por Wi-Fi');
+      return;
+    }
     if (b.id === 'btnReconectar') {
       b.disabled = true;
       const r = await pedir('/api/reconectar', {});
@@ -145,6 +246,7 @@ document.addEventListener('change', async ev => {
   try {
     if (t.dataset.nombre) await pedir('/api/celular', { serial: t.dataset.nombre, nombre: t.value });
     else if (t.dataset.marca !== undefined) await pedir('/api/celular', { serial: t.dataset.marca, marca: t.value });
+    else if (t.dataset.asignar !== undefined) await pedir('/api/asignacion', { serial: t.dataset.asignar, perfilId: t.value });
     else return;
     avisar('Guardado');
     t.blur();
@@ -153,6 +255,9 @@ document.addEventListener('change', async ev => {
 });
 
 $('buscar')?.addEventListener('input', e => { filtro = e.target.value.trim().toLowerCase(); dibujar(); });
+$('codigoEmparejar')?.addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6); });
+$('puertoDepuracion')?.addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 5); });
+$('perfilNombre')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('btnPerfilCrear')?.click(); } });
 refrescar();
 setInterval(refrescar, 4000);
 

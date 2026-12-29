@@ -182,6 +182,19 @@ test('Paso 1.3: nexoSync verifica nexoFile.estado() antes de bajar 8.000 filas d
   assert.equal(escrituras, 0);
 });
 
+test('Paso 1.3b: donde NEXO es la ventana de NODO, el puente viejo no baja nada; a mano desde la consola, sí', async () => {
+  const p = crearPanel({
+    fromData: { historial_ops: [{ id: 1, usuario: 'demo', tipo: 'CARGA', estado: 'OK', monto: 1000, pc_codigo: 'P4', created_at: '2026-12-20T10:00:00Z' }] },
+    nexoFile: { estado: async () => ({ instalado: true, path: 'C:\\fake\\nodo-datos.json' }), write: async () => ({ ok: true }) }
+  });
+  p.sb.pcOperativa = 'P4';
+  const bajo = async (f) => { const antes = p.pedidos.length; await f(); return p.pedidos.slice(antes).filter((x) => x.startsWith('from:historial_ops:')).length; };
+  p.sb.nodoNexo = () => ({ pc: 'P4' });
+  assert.equal(await bajo(() => p.sb.nexoSync(false)), 0);
+  assert.equal(await bajo(() => p.sb.nexoSync(true)), 0, 'tampoco el primer envío al entrar');
+  assert.ok(await bajo(() => p.sb.nexo('sync')) > 0);
+});
+
 test('Paso 1.4: la lista de chats pide panel_core_get_chat_sesiones_json una sola vez por vuelta y la comparte con _chatCanalNuevo', async () => {
   const ahoraIso = new Date(BASE).toISOString();
   const p = crearPanel({

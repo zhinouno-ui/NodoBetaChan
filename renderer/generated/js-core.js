@@ -103,8 +103,12 @@ function _pintarAvisoLineas(d){
   const filas = caidas.map(function(l){
     const m = Number(l.minutos||0);
     const cuanto = m>=120 ? (Math.round(m/60)+' horas') : (m+' minutos');
+    // Abrir el celular de esa línea con WhatsApp (Juan, 21/12): sólo en NODO de escritorio con celulares.
+    const abrir = (window.ctrlElectron && ctrlElectron.celularesAbrirEn && typeof window.nodoAbrirLineaEnCelular === 'function')
+      ? ' <button type="button" class="mini-btn" data-linea="'+escapeHtml(String(l.nombre||''))+'" onclick="nodoAbrirLineaEnCelular(this)" oncontextmenu="event.preventDefault();nodoAbrirLineaEnCelular(this,true)" title="Abre el celular de esta línea con WhatsApp · clic derecho: elegir otro celular" style="padding:2px 8px;font-size:11px;background:#1f3d2c;border:1px solid #25d366;color:#d9fbe6">📱 Abrir celular</button>'
+      : '';
     return '<li style="margin:2px 0"><b>'+escapeHtml(String(l.nombre||''))+'</b> — '
-      + escapeHtml(String(l.motivo||'caída'))+' hace <b>'+cuanto+'</b></li>';
+      + escapeHtml(String(l.motivo||'caída'))+' hace <b>'+cuanto+'</b>'+abrir+'</li>';
   }).join('');
 
   cont.innerHTML = '<div class="alert-box" style="background:#3a1a1a;color:#ffd0d0;border-left:3px solid #d94545">'
@@ -801,6 +805,18 @@ function _bl24Dia(d){
 }
 // Devuelve el retiro más reciente (24 h) de OTRA cuenta de la misma persona, o null.
 async function _retiro24hMismaPersona(usuario, extra){
+  // Primero el cruce del servidor (servidor/cobro-cruce.sql, 17/12): con índices, por cuenta, por titular en
+  // cualquier orden y por lo que ya decidió un operador. Si no contesta, sigue la búsqueda de siempre.
+  if(typeof window.nodoCobroCruce === 'function'){
+    const d = await window.nodoCobroCruce(usuario, extra && extra.destino, extra && extra.cbu, extra && extra.titular);
+    if(d){
+      const p = d.persona_24h;
+      if(!p) return null;
+      return { fila: { id: p.historial_id, usuario: p.otro, created_at: p.creado, monto: p.monto, pc_codigo: p.oficina,
+                       billetera_nombre: p.billetera },
+               porCuenta: p.por === 'CUENTA', porDecision: p.por === 'DECISION', titular: p.titular, destino: p.cuenta };
+    }
+  }
   if(typeof supabaseClient === 'undefined') return null;
   const u = String(usuario||'').trim(); if(!u) return null;
   const uN = normalizar(u);
@@ -835,7 +851,8 @@ async function _retiro24hMismaPersona(usuario, extra){
 }
 function _retiro24hResultadoPersona(usuario, hit){
   const h = hit.fila, fecha = new Date(h.created_at), proximo = new Date(fecha.getTime() + _BL_H24);
-  const como = hit.porCuenta ? 'a la misma cuenta de cobro' : 'a nombre del mismo titular';
+  // Al jugador no se le nombra el otro usuario (Juan, 17/12): un cruce equivocado no puede revelar una cuenta ajena.
+  const aQuien = hit.porCuenta ? 'a esta cuenta de cobro' : hit.porDecision ? 'a tu nombre desde otro usuario' : 'a nombre de este titular';
   return {
     bloqueado: true, advertencia: true, usuario, origen: 'MISMA_PERSONA',
     otroUsuario: h.usuario, porCuenta: hit.porCuenta, titular: hit.titular || null, destino: hit.destino || null,
@@ -843,14 +860,25 @@ function _retiro24hResultadoPersona(usuario, hit){
     horasRestantes: Math.max(0, Math.ceil((proximo.getTime() - Date.now()) / 3600000)),
     monto: h.monto, fecha: h.created_at, proximoRetiro: proximo.toISOString(), billetera_nombre: h.billetera_nombre || null,
     // Es el texto que le llega al jugador si se rechaza (va después de "Tu solicitud de retiro fue rechazada:").
-    mensaje: 'Retiro 24 hs: ya se hizo un retiro desde el usuario ' + h.usuario + ' ' + _bl24Dia(fecha) + ' a las ' + _bl24Hora(fecha)
-      + ', ' + como + '. Podés volver a pedir ' + _bl24Dia(proximo) + ' a las ' + _bl24Hora(proximo) + '.'
+    mensaje: 'Retiro cada 24 hs: ' + _bl24Dia(fecha) + ' a las ' + _bl24Hora(fecha) + ' ya se pagó un retiro ' + aQuien + '.'
+      + ' Se puede retirar una vez cada 24 horas por persona, aunque sea desde otro usuario.'
+      + ' Podés volver a pedir ' + _bl24Dia(proximo) + ' a las ' + _bl24Hora(proximo) + '.'
   };
 }
 // Las segundas cuentas, fuera de las 24 h (Juan, 19/11: "NODO debe notificar cuáles son las segundas cuentas"):
 // qué OTROS usuarios cobraron en los últimos 60 días a esta cuenta o a nombre de este titular, y cuántas veces.
 // Para mostrar en el detalle del retiro; no frena nada. → { cuenta:[{usuario,oficina,veces}], titular:[…] } o null.
 async function nodoOtrasCuentasDeCobro(destino, titular, usuario){
+  // Primero el cruce del servidor (todo el historial, con índices). Si no contesta, la búsqueda de 60 días.
+  if(typeof window.nodoCobroCruce === 'function'){
+    const d = await window.nodoCobroCruce(usuario, destino, '', titular);
+    if(d){
+      const de = function(tipo){ return (d.casos || []).filter(function(c){ return c.tipo === tipo; })
+        .map(function(c){ return { usuario: c.otro, oficina: c.oficina || '', veces: Number(c.veces) || 0,
+                                   revisado: c.revisado || null }; }); };
+      return { cuenta: de('CUENTA'), titular: de('TITULAR'), parecido: de('PARECIDO'), todo: true };
+    }
+  }
   if(typeof supabaseClient === 'undefined') return null;
   const dn = _bl24Destino(destino), tn = _bl24Norm(titular), pat = _bl24PatronTitular(titular), uN = normalizar(usuario);
   const desde = new Date(Date.now() - 60 * 86400000).toISOString();
@@ -882,11 +910,14 @@ function nodoOtrasCuentasHtml(r){
   const lista = function(xs){ return xs.slice(0, 6).map(function(x){ return escapeHtml(x.usuario) + (x.oficina ? ' (' + escapeHtml(x.oficina) + ')' : '') + ' ×' + x.veces; }).join(' · ') + (xs.length > 6 ? ' · y ' + (xs.length - 6) + ' más' : ''); };
   const nombresCuenta = {}; r.cuenta.forEach(function(x){ nombresCuenta[normalizar(x.usuario)] = 1; });
   const soloTitular = r.titular.filter(function(x){ return !nombresCuenta[normalizar(x.usuario)]; });
-  if(!r.cuenta.length && !soloTitular.length) return '<div style="margin-top:5px;font-size:11px;color:#8b949e">Ningún otro usuario cobró a esta cuenta ni a este titular en 60 días.</div>';
+  const parecido = (r.parecido || []).filter(function(x){ return !nombresCuenta[normalizar(x.usuario)]; });
+  const periodo = r.todo ? '' : ' en 60 días';
+  if(!r.cuenta.length && !soloTitular.length && !parecido.length) return '<div style="margin-top:5px;font-size:11px;color:#8b949e">Ningún otro usuario cobró a esta cuenta ni a este titular' + periodo + '.</div>';
   return '<div style="margin-top:6px;padding:7px 10px;border-radius:8px;background:rgba(168,85,247,.12);border:1px solid rgba(168,85,247,.5);color:#e9d5ff;font-size:12px;font-weight:700">'
-    + '👥 Posibles segundas cuentas (60 días)'
+    + '👥 Posibles segundas cuentas' + (r.todo ? '' : ' (60 días)')
     + (r.cuenta.length ? '<br><span style="font-weight:600">Cobraron a esta misma cuenta: ' + lista(r.cuenta) + '</span>' : '')
     + (soloTitular.length ? '<br><span style="font-weight:600">Cobraron a nombre del mismo titular: ' + lista(soloTitular) + '</span>' : '')
+    + (parecido.length ? '<br><span style="font-weight:600">Con un nombre parecido: ' + lista(parecido) + '</span>' : '')
     + '</div>';
 }
 window.nodoOtrasCuentasHtml = nodoOtrasCuentasHtml;
@@ -1054,7 +1085,8 @@ function confirmarRetiroDuplicado(check) {
           + 'Si revisaste el caso y corresponde pagarle, sacalo de la blacklist: queda destrabado también en el Portal.</p>'
         : '<p style="color:#c0cad8;font-size:13px">Podés proceder si verificaste el caso del usuario.</p>');
 
-    abrirModal('⚠️ Retiro en 24hs', body, null, check.origen === 'BLACKLIST' ? 'Sacarlo de la blacklist y seguir' : 'Proceder igualmente');
+    abrirModal('⚠️ Retiro en 24hs', body, null, check.origen === 'BLACKLIST' ? 'Sacarlo de la blacklist y seguir'
+      : persona ? 'Pagar igual · escribir el motivo' : 'Proceder igualmente');
 
     var saveBtn   = document.getElementById('modalSaveBtn');
     var cancelBtn = document.querySelector('#modalOverlay .btn-gray');
@@ -1084,6 +1116,26 @@ function confirmarRetiroDuplicado(check) {
         saveBtn.disabled = false;
         if(!ok){ try{ toast('No se pudo sacar de la blacklist. No se siguió con el retiro: probá de nuevo.', 'red'); }catch(_e){} return; }
         try{ toast('Sacado de la blacklist: ya puede retirar.', 'green'); }catch(_e){}
+      }
+      // La misma persona desde otro usuario (Juan, 17/12): se puede pagar igual, pero con motivo; sin motivo
+      // queda como alerta máxima para la encargada. Queda anotado en el servidor (servidor/cobro-cruce.sql).
+      if(persona && check.otroUsuario && typeof window.nodoPedirTexto === 'function'){
+        if(saveBtn.disabled) return;
+        const motivo = await window.nodoPedirTexto({
+          titulo: 'Pagar igual a ' + String(check.usuario || ''),
+          texto: '¿Por qué se paga igual? Queda anotado. Si lo dejás vacío, queda como alerta máxima para la encargada.',
+          confirmar: 'Pagar igual'
+        });
+        if(motivo === null) return;
+        if(typeof window.nodoCobroAnotar === 'function'){
+          saveBtn.disabled = true;
+          const r = await window.nodoCobroAnotar(check.usuario, [{ tipo: '24H', otro: check.otroUsuario, cuenta: check.destino || null }],
+                                                 'PAGADO', motivo, { monto: check.montoNuevo });
+          saveBtn.disabled = false;
+          // Nunca bloqueo absoluto: si no se pudo anotar, se sigue igual y se avisa.
+          if(!r){ try{ toast('No se pudo anotar el motivo en el servidor. El retiro sigue.', 'yellow'); }catch(_e){} }
+          else if(r.alerta){ try{ toast('Se paga igual sin motivo: queda como alerta máxima para la encargada.', 'yellow'); }catch(_e){} }
+        }
       }
       limpiarHandlers();
       cerrarModal();
@@ -1243,13 +1295,15 @@ async function apiPostNoCors(data){
   return { ok:true };
 }
 
-function comprimirImagenChat(file, cb){
+function comprimirImagenChat(file, cb, falla = () => {}){
   const img = new Image();
   const reader = new FileReader();
+  img.onerror = reader.onerror = () => falla(new Error("IMAGEN_ILEGIBLE"));
 
   reader.onload = () => {
     img.onload = () => {
-      const max = 560;
+      // Un comprobante es una captura de celular, alta y con letra chica: a 560 no se leía.
+      const max = 1280;
       let w = img.width;
       let h = img.height;
 
@@ -1268,7 +1322,7 @@ function comprimirImagenChat(file, cb){
       const ctx = canvas.getContext("2d");
       ctx.drawImage(img, 0, 0, w, h);
 
-      cb(canvas.toDataURL("image/jpeg", .52));
+      cb(canvas.toDataURL("image/jpeg", .72));
     };
 
     img.src = reader.result;
@@ -2165,6 +2219,20 @@ function _drexGlobalLock(motivo){
   return true;
 }
 function _drexGlobalUnlock(){ window._drexGlobalBusy = false; window._drexGlobalBusyMotivo = null; window._drexGlobalBusyDesde = 0; }
+// Espera su turno en Agentes (26/12). La cola de cargas ya no deja huecos entre una y otra: sin esto, mirar las fichas
+// de un retiro o pagarlo por partes no encontraba nunca el momento. La cola deja pasar a uno entre carga y carga
+// (operation-execution.js). Devuelve true con el candado tomado, false si no se pudo en ese tiempo.
+window.nodoTomarAgentes = async function(motivo, maxMs, ocupado){
+  const limite = Date.now() + (Number(maxMs) || 20000);
+  while((ocupado && ocupado()) || !_drexGlobalLock(motivo)){
+    if(Date.now() > limite) return false;
+    window._nodoEsperaAgentes = Date.now();
+    await new Promise(function(r){ setTimeout(r, 300); });
+  }
+  window._nodoEsperaAgentes = 0;
+  return true;
+};
+function _hayCargasEnCola(){ return typeof window.nodoCargasEnCola === 'function' && window.nodoCargasEnCola() > 0; }
 // Qué está pasando, en una línea. Para el badge y para poder preguntarlo desde la consola.
 // Badge en vivo: qué está haciendo el agente, hace cuánto, y el botón para soltarlo. Aparece solo
 // si está tomado más de 2s (para no parpadear en cada operación corta).
@@ -2235,7 +2303,17 @@ function _trazaFin(estadoFinal, histId){
 }
 function _trazaCancelar(){
   window._traza.cancelada = true;
-  _trazaPaso('⛔ Cancelado por el operador · verificá en el casino si la operación llegó a aplicarse', 'warn');
+  // Mientras busca, todavía no se tocó plata: se corta en el acto. Si ya mandó la carga o el retiro hay que esperar
+  // lo que conteste el casino.
+  const _act = (window._drexCola && window._drexCola.activo && window._drexCola.activo.nombre) || '';
+  if(_act === 'cargarSaldo' || _act === 'retirarSaldo'){
+    _trazaPaso('⛔ Pediste cancelar, pero ya se había mandado al casino · esperando qué contesta', 'warn');
+    return;
+  }
+  _trazaPaso('⛔ Cancelado · no se había tocado plata', 'warn');
+  if(_act === 'buscarUsuario'){
+    try{ Promise.resolve(window.ctrlElectron.drexAutomation('abortarOperacion')).catch(function(){}); }catch(_e){}
+  }
 }
 function _trazaEl(){
   let el = document.getElementById('trazaStrip');
@@ -2409,7 +2487,7 @@ window.verDetalleError = function(histId){
     ['Operador',     h.operador || (ctx&&ctx.op) || '—'],
     ['PC',           h.pc_codigo || (ctx&&ctx.pc) || '—'],
     ['Solicitud',    h.solicitud_id ? ('#'+h.solicitud_id) : '—'],
-    ['Mov. Chunior', h.chunior_movimiento_id ? ('N° '+h.chunior_movimiento_id) : (ctx && /^d+$/.test(String(ctx.n||'')) ? ('N° '+ctx.n+(ctx.tabla ? ' · '+ctx.tabla : '')) : '— (no se anotó)')],
+    ['Mov. Chunior', h.chunior_movimiento_id ? ('N° '+h.chunior_movimiento_id) : (ctx && /^\d+$/.test(String(ctx.n||'')) ? ('N° '+ctx.n+(ctx.tabla ? ' · '+ctx.tabla : '')) : '— (no se anotó)')],
     ['ID historial', h.id||'—']
   ];
   if(ctx && ctx.ms!=null)      campos.push(['Duró', (ctx.ms/1000).toFixed(1)+'s hasta fallar']);
@@ -2512,10 +2590,8 @@ async function ejecutarOperacionManual(){
     toast("Ya hay una operación en curso, esperá que termine.", "yellow");
     return;
   }
-  if(!_drexGlobalLock('manual')){
-    toast("Hay otra operación corriendo en Agentes ahora mismo (portal u otra). Esperá a que termine.", "yellow");
-    return;
-  }
+  // Lo que no necesita el agente se revisa ANTES de tomarlo. Antes, sin usuario (o fuera de la app) se
+  // volvía con el candado tomado y Agentes quedaba "ocupado" hasta que alguien tocara Destrabar (16/12).
   if(!window.ctrlElectron){ alert("La automatización solo funciona en la app de escritorio."); return; }
   const usuario    = (document.getElementById("manualUsuario")?.value||"").trim();
   const montoRaw   = (document.getElementById("manualMonto")?.value||"").trim();
@@ -2524,6 +2600,20 @@ async function ejecutarOperacionManual(){
   const btnEjecutar = document.querySelector('button.btn-primary[onclick="ejecutarOperacionManual()"]');
 
   if(!usuario){ toast("Ingresá un usuario.","red"); return; }
+  if(!_drexGlobalLock('manual')){
+    // Con cargas en la cola espera su turno, en vez de hacer que el operador vuelva a tocar.
+    let turno = false;
+    if(_hayCargasEnCola()){
+      _operacionManualEnCurso = true;
+      if(btnEjecutar){ btnEjecutar.disabled = true; btnEjecutar.textContent = 'Esperando su turno…'; }
+      try{ turno = await window.nodoTomarAgentes('manual', 30000); }
+      finally{ _operacionManualEnCurso = false; if(btnEjecutar){ btnEjecutar.disabled = false; btnEjecutar.textContent = 'Ejecutar'; } }
+    }
+    if(!turno){
+      toast("Hay otra operación corriendo en Agentes ahora mismo (portal u otra). Esperá a que termine.", "yellow");
+      return;
+    }
+  }
 
   // Activar el lock + deshabilitar el botón visualmente
   _operacionManualEnCurso = true;
@@ -2600,7 +2690,7 @@ async function ejecutarOperacionManual(){
     toast("Abriendo backoffice...","blue");
     _trazaPaso('Abriendo sesión de Agentes...');
     if(!await ensureDrexSession()){ _trazaPaso('Falta sesión de Agentes','err'); _trazaFin('err'); toast("Sesión de backoffice requerida.","red"); return; }
-    _trazaPaso('Sesión de Agentes lista','ok');
+    if(window._drexPaginaError) _trazaPaso('Agentes muestra un error · volviendo a abrirlo','warn'); else _trazaPaso('Sesión de Agentes lista','ok');
 
     // ── BUSCAR + OPERAR con reintento ACOTADO ante error de página (403/CDN) o sesión caída ──
     // Adoptado del NODO hermano (la parte REAL de su bucle — su señal 'needsRetry' es lógica
@@ -2624,13 +2714,15 @@ async function ejecutarOperacionManual(){
         // CARGA: skipBalance → NO abrimos el modal acá. applyAmount (cargarSaldo)
         //        abre el modal UNA sola vez y lee pre (input 0) + post (input 1).
         // RETIRO: necesitamos el saldo antes para validar suficiencia → sin skip.
-        busqueda = await callDrex("buscarUsuario", usuario, { skipBalance: tipo === "CARGA" });
+        busqueda = await callDrex("buscarUsuario", usuario, { skipBalance: tipo === "CARGA", confirmarSaldo: tipo === "RETIRO" });
       } finally {
         _wdUnlock();
       }
 
+      // Canceló mientras buscaba: abajo, en el punto de cancelación, se registra y se suelta.
+      const _cancelo = !!(window._traza && window._traza.cancelada);
       // Página de error del CDN (403/404) en la BÚSQUEDA → refrescar y reintentar
-      if(busqueda && busqueda.pageError){
+      if(!_cancelo && busqueda && busqueda.pageError){
         if(intentoOp < MAX_REINTENTOS){
           if(res) res.innerHTML = '<div class="alert-box">↻ Agentes devolvió un error de página · reintentando ('+intentoOp+'/'+MAX_REINTENTOS+')...</div>';
           try{ await window.ctrlElectron.navigateAgent(); }catch(_e){}
@@ -2642,7 +2734,7 @@ async function ejecutarOperacionManual(){
       }
 
       // Sesión caída en la BÚSQUEDA → login y reintentar
-      if(busqueda && busqueda.needsLogin){
+      if(!_cancelo && busqueda && busqueda.needsLogin){
         if(res) res.innerHTML = '<div class="alert-box">🔐 Sesión de agentes caída · reingresá credenciales.</div>';
         _trazaPaso('Sesión de Agentes caída · reingresando...','warn');
         const reconectado = await ensureDrexSession();
@@ -2650,7 +2742,7 @@ async function ejecutarOperacionManual(){
         continue;
       }
 
-      if(!busqueda.exists){
+      if(!_cancelo && !busqueda.exists){
         const _fh = await registrarEnHistorial({usuario, tipo, monto:montoAbs, billetera_id:bil?bil.ID_BILLETERA:null, billetera_nombre:bil?bil.NOMBRE_VISIBLE:null, origen:'MANUAL', estado:'ERROR', notas:_errNotas('USUARIO_NO_ENCONTRADO','Usuario no encontrado',{paso:'buscar usuario', pedido:montoAbs})});
         if(res) res.innerHTML = '<div class="err-box">❌ <b>'+escapeHtml(usuario)+'</b> no existe en el casino.</div>';
         _trazaPaso(usuario+' NO existe en Agentes','err'); _trazaFin('err', _fh&&_fh.id);
@@ -2660,7 +2752,7 @@ async function ejecutarOperacionManual(){
       // RETIRO: chequeo de saldo previo
       // V15.2: si Agentes devuelve sólo "ARS" sin número, NO lo tomamos como saldo 0.
       // Eso era un falso bloqueo. Sólo bloqueamos cuando el saldo leído tiene dígitos reales.
-      if(tipo === "RETIRO"){
+      if(!_cancelo && tipo === "RETIRO"){
         const saldoRaw = String(busqueda.balance?.raw || "");
         const saldo = busqueda.balance?.value ?? null;
         const saldoConfiable = /\d/.test(saldoRaw) && typeof saldo === "number" && Number.isFinite(saldo);
@@ -2672,7 +2764,7 @@ async function ejecutarOperacionManual(){
         }
       }
 
-      _trazaPaso(usuario+' encontrado'+(busqueda.balance?.raw?(' · saldo '+busqueda.balance.raw.trim()):''), 'ok');
+      if(!_cancelo) _trazaPaso(usuario+' encontrado'+(busqueda.balance?.raw?(' · saldo '+busqueda.balance.raw.trim()):''), 'ok');
 
       // Punto de CANCELACIÓN seguro: si el operador canceló mientras buscábamos, NO aplicamos
       // la carga (todavía no se tocó plata). Libera el panel y avisa.
@@ -3298,7 +3390,7 @@ function abrirModalCrearUsuario(prefUsuario, prefTelefono, desdeChat){
     '<label style="color:#c0cad8;font-size:12px;font-weight:700">CLAVE INICIAL <span style="font-weight:400;text-transform:none;color:#777">(opcional · 8 o más letras o números)</span></label>' +
     '<input id="nuevoJugClave" type="text" placeholder="'+escapeHtml(_altaClavePista())+'" value="" autocomplete="off" style="margin-bottom:4px">' +
     // El veredicto va ARRIBA del botón, no abajo: es lo que decide si hay que crear la cuenta o no.
-    '<div id="nuevoJugCotejo" style="margin-top:8px"></div>' +
+    '<div id="nuevoJugCotejo" style="margin-top:8px"></div><div id="nuevoJugAntecedentes"></div>' +
     '<div id="nuevoJugRes" style="min-height:16px;margin-top:4px"></div>',
     // El handler va ACÁ y no en el setTimeout de abajo: abrirModal deja el botón sin acción
     // (btn.onclick = saveFn || null) y se la asignábamos 30 ms después. En esa ventana el botón
@@ -3338,6 +3430,7 @@ async function _altaNuevoCotejarYa(){
   const u = (document.getElementById('nuevoJugUsuario')||{}).value || '';
   const t = (document.getElementById('nuevoJugTelefono')||{}).value || '';
   const uT = String(u).trim(), tT = String(t).trim();
+  _altaNuevoAntecedentes(tT);
   if(uT.length < 3 && tT.replace(/\D/g,'').length < 6){ box.innerHTML=''; box.__ultimo=''; return; }
   const marca = uT + '|' + tT;
   if(box.__ultimo === marca) return;          // no re-cotejar lo mismo en cada tecla
@@ -3355,6 +3448,23 @@ async function _altaNuevoCotejarYa(){
   }
 }
 window._altaNuevoCotejar = _altaNuevoCotejar;
+// Lo que la tarjeta del cotejo no sabe: si con ese teléfono ya se cobró el bono de primer ingreso y si su cuenta de cobro la
+// usan otros. Estaba en "Prevalidar", aparte y antes de crear (Juan, 29/12: "está de más"). Informa, no traba.
+async function _altaNuevoAntecedentes(telefono){
+  const box = document.getElementById('nuevoJugAntecedentes'); if(!box) return;
+  const t = String(telefono||'').replace(/\D/g,'');
+  if(box.__de === t) return;
+  box.__de = t; box.innerHTML = '';
+  if(t.length < 10) return;
+  const linea = function(txt, color){ return '<div class="small" style="border-left:3px solid '+color+';padding:2px 0 2px 10px;margin-top:7px;color:#c9d1d9">'+escapeHtml(txt)+'</div>'; };
+  let d;
+  try{ d = await _altaAntecedentes(t, null); }
+  catch(_e){ if(box.__de === t) box.innerHTML = linea('No se pudo ver si con ese teléfono ya se cobró el bono de primer ingreso.', '#6e7681'); return; }
+  if(box.__de !== t) return;                  // el operador siguió escribiendo
+  const c = (d.cbus||[]).slice().sort(function(a,b){ return Number(b.cuentas)-Number(a.cuentas); })[0];
+  box.innerHTML = (Number(d.bonos) > 0 ? linea('Con ese teléfono ya se cobró el bono de primer ingreso. Con un usuario nuevo lo cobraría otra vez.', '#f5c518') : '')
+    + (c ? linea('Su cuenta de cobro la usan '+c.cuentas+' usuarios: '+String(c.usuarios||'').split(' · ').slice(0,6).join(', ')+'.', '#f5c518') : '');
+}
 // Los chips de la tarjeta ("usar «el alias que ya tiene ese número»") completan los campos.
 window._altaNuevoUsarSugerencia = function(usuario, telefono){
   const iu = document.getElementById('nuevoJugUsuario');
@@ -3941,8 +4051,11 @@ async function _nexoProcesarPedidos(){
 window._nexoProcesarPedidos = _nexoProcesarPedidos;
 
 let _nexoSyncing=false; window._nexoLastOk=0;
-async function nexoSync(verbose){
+async function nexoSync(verbose, forzado){
   if(!window.nexoFile || !window.nexoFile.write || _nexoSyncing) return; // sin bridge (no desktop) → nada
+  // Donde NEXO es la ventana de NODO, el NEXO viejo no se alimenta más: eran 8.000 movimientos cada 15 minutos para un
+  // programa que nadie abría (medido el 23/12). A mano, desde la consola, se puede igual: nexo('sync').
+  if(!forzado && typeof window.nodoNexo === 'function' && window.nodoNexo()) return;
   _nexoSyncing=true;
   try{
     if(typeof window.nexoFile.estado === 'function'){
@@ -3980,7 +4093,7 @@ let _nexoTimer=null;
 window._nexoTrigger = function(){ try{ clearTimeout(_nexoTimer); _nexoTimer=setTimeout(function(){ nexoSync(false); }, 6000); }catch(_e){} };
 // Comando de consola:  nexo() = estado  ·  nexo('sync') = forzar envío ahora.
 window.nexo = async function(cmd){
-  if(cmd==='sync' || cmd==='forzar'){ return nexoSync(true); }
+  if(cmd==='sync' || cmd==='forzar'){ return nexoSync(true, true); }
   try{
     const st = window.nexoFile ? await window.nexoFile.estado() : null;
     if(!st){ console.log('%c[nexo]','color:#22c55e','sin bridge (¿app de escritorio?)'); return; }
@@ -4176,6 +4289,16 @@ function _jugAplicarDato(map, usuario, dato){
   {
     const j = map[u] || { usuario:u, telefonos:{}, cbus:{}, titulares:{}, bonos:[], creado:new Date().toISOString() };
     const fecha = dato.fecha || new Date().toISOString();
+    // Cada pedido del Portal se cosecha al llegar, y la marca de "ya visto" vivía sólo en memoria:
+    // al reabrir NODO el mismo pedido se volvía a contar. Así un pedido rechazado figuraba como
+    // "Titular ×2" (vicky, 21/12). Ahora el número de pedido queda en la ficha y cuenta una vez.
+    if(dato.solicitudId){
+      const sid = String(dato.solicitudId);
+      j.sids = Array.isArray(j.sids) ? j.sids : [];
+      if(j.sids.indexOf(sid) >= 0) return;
+      j.sids.push(sid);
+      if(j.sids.length > 80) j.sids = j.sids.slice(-80);
+    }
     if(dato.telefono){
       const t = String(dato.telefono).replace(/\D/g,'');
       if(t){ const p = j.telefonos[t]||{veces:0,primera:fecha}; p.veces++; p.ultima=fecha; if(dato.verificado) p.verificado=true; j.telefonos[t]=p; }
@@ -4418,7 +4541,13 @@ window.pjDatosIngreso = async function(usuario){
     toast("No se pudieron leer los datos: "+(e.message||e),"red");
     return;
   }
-  if(!d){ toast(u+" no tiene vínculo en esta oficina.","yellow"); return; }
+  if(!d){
+    // Sin validar no hay teléfono ni enlace para pasarle, pero la clave se puede cambiar igual.
+    abrirModal('🔑 Clave de '+escapeHtml(u),
+      '<div style="font-size:13.5px;line-height:1.5"><b>'+escapeHtml(u)+'</b> no está validado en el portal de esta oficina: no hay teléfono ni enlace para mandarle. La clave se puede cambiar igual.</div>',
+      function(){ cerrarModal(); window.cambiarClaveJugador(u); }, 'Cambiar la clave');
+    return;
+  }
 
   const clave = String(d.clave||"").trim();
   const tel   = String(d.telefono||"").trim();
@@ -4487,7 +4616,7 @@ window.pjDatosIngreso = async function(usuario){
 window.pjRefrescarClave = async function(usuario){
   const u = String(usuario||"").trim(); if(!u) return;
   try{ cerrarModal(); }catch(_e){}
-  await resetClaveRapido(u, window.CLAVE_ESTANDAR);
+  if(!await window._cambiarClaveYAvisar(u, window.CLAVE_ESTANDAR)) return;
   try{ pjDatosIngreso(u); }catch(_e){}
 };
 
@@ -4592,6 +4721,59 @@ async function _pjCargarLegacy(vista,refrescar){
   await Promise.allSettled(tasks);
   if(actual()) window.abrirPerfilJugador(vista.usuario,vista);
 }
+
+// Cuentas de cobro de este usuario, qué otros usuarios cobraron en ellas o a nombre de sus titulares (en
+// todas las oficinas) y lo que ya decidió un operador (Juan, 17/12: "cada uno debe poder desplegar detalles
+// del usuario buscado y los otros"). Sale de servidor/cobro-cruce.sql; tocar otro usuario abre su perfil.
+async function _pjCargarCobro(usuario){
+  const uLow = String(usuario||'').trim().toLowerCase();
+  const vista=window.__perfilVista, pc=_pjOficina();
+  if(!document.getElementById('pjCobroBox')) return;
+  let d = null;
+  try{
+    const r = await supabaseClient.rpc('nodo_cobro_usuario_v1', { p_secret: window.PANEL_DATA_SECRET, p_usuario: usuario });
+    if(r && !r.error) d = (typeof r.data === 'string') ? JSON.parse(r.data) : r.data;
+    else console.warn('[perfil] cuentas de cobro', r && r.error);
+  }catch(e){ console.warn('[perfil] cuentas de cobro', e && e.message); }
+  const box = document.getElementById('pjCobroBox');
+  if(!box || window.__perfilJugadorAbierto !== uLow || pc!==_pjOficina() || (vista && !_pjVistaVigente(vista))) return;
+  const E = escapeHtml, linea = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+  const dia = function(v){ try{ return new Date(v).toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit',year:'2-digit'}); }catch(_e){ return ''; } };
+  let html = '<h4>🏦 Cuentas de cobro y otros usuarios</h4>';
+  if(!d || d.ok !== true){
+    html += '<div class="small" style="color:#fbbf24">No se pudo consultar. <button class="mini-btn gray" onclick="_pjCargarCobro('+_pjTextoAccion(usuario)+')">Reintentar</button></div>';
+  }else{
+    const cuentas = Array.isArray(d.cuentas) ? d.cuentas : [], otros = Array.isArray(d.otros) ? d.otros : [],
+          decs = Array.isArray(d.decisiones) ? d.decisiones : [];
+    html += cuentas.length ? cuentas.slice(0, 8).map(function(c){
+        return '<div style="padding:4px 0;border-bottom:1px dashed #21262d;cursor:pointer" title="Tocá para copiar" data-valor="'+E(c.cuenta)+'" onclick="event.stopPropagation();portalCopiarCbu(this)">'
+          + '<div class="pj-mono" style="font-size:12px;font-weight:700;'+linea+'">'+E(c.cuenta)+'</div>'
+          + '<div class="small" style="color:#8b949e;'+linea+'">'+(c.titular?E(c.titular)+' · ':'')+(c.billetera?E(c.billetera)+' · ':'')+'×'+E(c.veces)+' · últ. '+E(dia(c.ultima))+'</div></div>';
+      }).join('') : '<div class="small" style="color:#5a6474">Todavía no cobró ningún retiro con cuenta anotada.</div>';
+    if(otros.length){
+      html += '<div class="small" style="margin-top:8px;color:#e9d5ff;font-weight:800">👥 Otros usuarios con su cuenta o su titular</div>'
+        + otros.slice(0, 12).map(function(o){
+            const rojo = o.por === 'CUENTA';
+            return '<div style="padding:3px 0;cursor:pointer;'+linea+'" title="Abrir su perfil" data-u="'+E(o.otro)+'" onclick="event.stopPropagation();abrirPerfilJugador(this.getAttribute(\x27data-u\x27))">'
+              + '<b style="color:'+(rojo?'#fca5a5':'#d8b4fe')+'">'+E(o.otro)+'</b>'
+              + ' <span class="small" style="color:#8b949e">'+(o.oficina?E(o.oficina)+' · ':'')+(rojo?'misma cuenta':'mismo titular')+' · ×'+E(o.veces)+' · últ. '+E(dia(o.ultima))+'</span></div>';
+          }).join('');
+    }
+    if(decs.length){
+      const txt = { PAGADO_CON_MOTIVO:'se pagó igual', PAGADO_SIN_MOTIVO:'se pagó igual SIN MOTIVO', RECHAZADO:'se rechazó',
+                    OTRA_PERSONA:'es otra persona', MISMA_PERSONA:'es la misma persona' };
+      html += '<details style="margin-top:8px" onclick="event.stopPropagation()"><summary class="small" style="cursor:pointer;color:#8b949e">Lo que se decidió ('+decs.length+')</summary>'
+        + decs.slice(0, 15).map(function(k){
+            return '<div class="small" style="padding:2px 0;color:'+(k.alerta?'#fca5a5':'#c9d1d9')+';'+linea+'">'
+              + (k.alerta?'🚨 ':'')+E(dia(k.creado))+' · '+E(txt[k.decision]||k.decision)+(k.otro?' · con '+E(k.otro):'')
+              + (k.motivo?' «'+E(k.motivo)+'»':'')+(k.operador?' · '+E(k.operador):'')+'</div>';
+          }).join('') + '</details>';
+    }
+  }
+  box.innerHTML = html;
+  if(vista) vista.cobroHtml = html;
+}
+window._pjCargarCobro = _pjCargarCobro;
 
 // ── Ficha del usuario desde Supabase (RPC panel_usuario_ficha) ────────────────
 // Trae el teléfono VIGENTE (usuarios_portal_vinculos), los teléfonos ANTERIORES y las
@@ -4704,6 +4886,7 @@ function _pjDatosDeOperaciones(ops){
   (ops||[]).forEach(function(o){
     const tipo=String(o.tipo||'').toUpperCase(), fecha=o.fecha||'';
     if(tipo!=='CARGA' && tipo!=='RETIRO') return;
+    if(String(o.origen||'').toUpperCase()==='PROMO_BONO') return;   // el bono no es una carga suya
     const tit=String(o.titular||'').trim();
     if(tit && !propio(tit)){
       const k=tit.toLowerCase();
@@ -4736,8 +4919,12 @@ function _pjMezclarPorClave(local, deOps, clave){
   });
   return Object.values(out);
 }
-function _pjVecesTitular(t){
-  if(!(t.cargas>0 || t.retiros>0)) return '×'+(t.veces||0);
+// Un titular que no está en ninguna operación sale de la base local, que lo anota cuando LLEGA el
+// pedido, se acredite o no. Su "×2" no eran dos cargas: era un pedido rechazado ("no nos llegó tu
+// transferencia") contado de nuevo al reabrir NODO, y se leía como dos cargas previas al bono de
+// primer ingreso (vicky, 21/12). Con todas las operaciones a la vista se dice lo que es.
+function _pjVecesTitular(t, completo){
+  if(!(t.cargas>0 || t.retiros>0)) return completo ? 'sólo en pedidos que no se acreditaron' : '×'+(t.veces||0);
   const p=[];
   if(t.cargas>0) p.push('×'+t.cargas+(t.cargas===1?' carga':' cargas'));
   if(t.retiros>0) p.push('×'+t.retiros+(t.retiros===1?' retiro':' retiros'));
@@ -4779,11 +4966,14 @@ function _pjActividadHtml(ops,usuario,esLocal){
     if(diaK!==diaPrev){ tl+='<div class="pj-day">'+esc(diaK)+'</div>'; diaPrev=diaK; }
     const hora=isNaN(d)?'—':String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
     const t=String(o.tipo||'').toUpperCase(), eOk=['OK','ACREDITADA','PAGADA','COMPLETADA','APROBADA'].includes(String(o.estado||'').toUpperCase());
-    const destTxt=String(o.cbu||o.destino||'').trim();
+    // El bono se guarda como una CARGA (sale de la billetera PROMOS), pero no es una carga del
+    // jugador: con "CARGA $200" al lado de "CARGA $1.000" se leían dos cargas (vicky, 21/12).
+    const esBono=String(o.origen||'').toUpperCase()==='PROMO_BONO';
+    const destTxt=esBono?'':String(o.cbu||o.destino||'').trim();
     tl+='<div class="pj-tl-row" onclick="pjPerfilDetalle('+_pjTextoAccion(o.id)+','+_pjTextoAccion(usuario)+','+_pjTextoAccion(o.solicitudId)+','+!!esLocal+')">'
       + '<div class="pj-tl-hora"><b>'+hora+'</b><span>'+(isNaN(d)?'':String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0'))+'</span></div>'
-      + '<div style="min-width:0;flex:1"><div style="display:flex;justify-content:space-between;gap:8px"><span style="font-weight:800">'+(t==='CARGA'?'⬆️':t==='RETIRO'?'⬇️':'•')+' '+esc(t||'—')+' '+(eOk?'<span style="color:#22c55e">✅</span>':esc(o.estado||''))+'</span>'
-      + '<b style="color:'+(t==='RETIRO'?'#fb923c':'#22c55e')+'">'+money(Math.abs(Number(o.monto||0)))+'</b></div>'
+      + '<div style="min-width:0;flex:1"><div style="display:flex;justify-content:space-between;gap:8px"><span style="font-weight:800">'+(esBono?'🎁 BONO':(t==='CARGA'?'⬆️':t==='RETIRO'?'⬇️':'•')+' '+esc(t||'—'))+' '+(eOk?'<span style="color:#22c55e">✅</span>':esc(o.estado||''))+'</span>'
+      + '<b style="color:'+(esBono?'#a78bfa':t==='RETIRO'?'#fb923c':'#22c55e')+'">'+money(Math.abs(Number(o.monto||0)))+'</b></div>'
       + (destTxt?'<div class="pj-mono small" style="color:#c9d1d9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">→ '+esc(destTxt)+'</div>':'')
       + '<div class="small" style="color:#8b949e">'+(o.titular?'👤 '+esc(o.titular)+' · ':'')+_pjIpHtml(o.solicitudId)+(o.chuniorId?'Nº '+esc(String(o.chuniorId))+' · ':'')+(o.operador?'op:'+esc(o.operador):'')+'</div></div></div>';
   });
@@ -4805,7 +4995,6 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
   const estado=_pjEstado(u), beta=estado.mode!=='legacy';
   const legacyCache=window._arbolFullCache[_pjClave(u)];
   const consultaError=estado.error || (!beta && ((legacyCache && legacyCache.__error) || vista.legacyError));
-  const localSinOficina=!(local.pc_codigo || local.pc) && Object.keys(local).length>0;
   // Cada resumen pertenece al usuario y la oficina consultados. Las cachés globales
   // del buscador no tienen ese contrato y no se incorporan a esta ficha.
   const crm = beta ? (estado.resumen || {}) : (window._pjLegacyCrmCache[_pjClave(u)] || {});
@@ -4825,7 +5014,11 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
   const tels = Object.keys(local.telefonos||{});
   const cbus = _pjMezclarPorClave(local.cbus, deOps.cbus, function(c){ return typeof _jugNormCbu==='function' ? _jugNormCbu(c.raw) : String(c.raw||'').toLowerCase(); });
   const tits = _pjMezclarPorClave(local.titulares, deOps.titulares, function(t){ return String(t.raw||'').toLowerCase().trim(); })
-    .sort(function(a,b){ return (b.veces||0)-(a.veces||0); });
+    // Primero los que operaron de verdad; los que sólo vienen de pedidos, abajo.
+    .sort(function(a,b){
+      const op=function(t){ return (t.cargas||0)+(t.retiros||0); };
+      return ((op(b)>0)-(op(a)>0)) || (op(b)-op(a)) || ((b.veces||0)-(a.veces||0));
+    });
   const bonos = Array.isArray(local.bonos)?local.bonos.slice().reverse():[];
   // La identidad de servidor completa los datos que esta máquina no conoce.
   const _crmWtk = crm;
@@ -4833,7 +5026,7 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
   const crmTit = String(crm.titular || _crmWtk.titular || '').trim();
   const crmEst = String(crm.estadoVinculo || _crmWtk.estadoVinculo || '').trim().toUpperCase();
   const railIdent =
-      '<div class="pj-card"><h4>👤 Identidad'+(localSinOficina?' · datos locales':'')+'</h4>'
+      '<div class="pj-card"><h4>👤 Identidad'+'</h4>'
     + (tits.length
         ? tits.map(function(t){
             // Bloqueo de titular: la acción que le faltaba a la auditoría de multicuenta.
@@ -4846,7 +5039,7 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
               ? ' <span title="'+esc(_bl.motivo||'')+(_bl.fecha?(' · '+esc(String(_bl.fecha).slice(0,10))):'')+'" style="background:#7f1d1d;color:#fecaca;border-radius:999px;padding:1px 7px;font-size:10px;font-weight:900">'+(_bl.global?'BLOQUEADO · TODAS':'BLOQUEADO')+'</span>'
               : '';
             return '<div class="pj-field"><span class="k">Titular</span><span class="v">'+esc(t.raw)
-                 + ' <span style="color:#8b949e;font-weight:600">'+esc(_pjVecesTitular(t))+'</span>'+_badge+_btn+'</span></div>';
+                 + ' <span style="color:#8b949e;font-weight:600">'+esc(_pjVecesTitular(t, beta && estado.loaded && !estado.hasMore && !estado.error))+'</span>'+_badge+_btn+'</span></div>';
           }).join('')
         : (crmTit
             ? '<div class="pj-field"><span class="k">Titular</span><span class="v">'+esc(crmTit)+' <span title="Del registro/whaticket" style="color:#8b949e;font-weight:600;font-size:10px">·reg</span></span></div>'
@@ -4869,7 +5062,7 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
   const cbuTitulo=beta ? (crm.cbu_fuente==='RETIRO_CONFIRMADO'?'Tomado de un retiro confirmado':crm.cbu_fuente==='VINCULO_DECLARADO'?'Destino declarado en el vínculo':'Destino registrado; procedencia sin confirmar') : 'Tomado del último retiro pagado';
   const cbuLeyenda=beta ? (crm.cbu_fuente==='RETIRO_CONFIRMADO'?'de un retiro confirmado':crm.cbu_fuente==='VINCULO_DECLARADO'?'declarado en el vínculo · no acredita un pago':'procedencia sin confirmar') : 'del último retiro';
   const railInstr =
-      '<div class="pj-card"><h4>💳 Instrumentos de retiro'+(localSinOficina?' · datos locales':'')+'</h4>'
+      '<div class="pj-card"><h4>💳 Instrumentos de retiro'+'</h4>'
     + (cbus.length?cbus.slice().sort(function(a,b){ return String(b.ultima||'').localeCompare(String(a.ultima||'')); }).map(function(c){
         const ajeno = c.titular && titsSet.length && titsSet.indexOf(String(c.titular).toLowerCase().trim())===-1;
         return '<div style="padding:4px 0;border-bottom:1px dashed #21262d;cursor:pointer" title="Tocá para copiar" data-valor="'+esc(c.raw)+'" onclick="event.stopPropagation();portalCopiarCbu(this)">'
@@ -4888,7 +5081,7 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
           : '<div class="small" style="color:#5a6474">Sin destinos registrados aún.</div>'))
     + '</div>';
   const railBonos =
-      '<div class="pj-card"><h4>🎁 Bonos'+(localSinOficina?' · datos locales':'')+'</h4>'
+      '<div class="pj-card"><h4>🎁 Bonos'+'</h4>'
     + (bonos.length?bonos.slice(0,5).map(function(b){ const ap=b.estado==='APLICADO'; return '<div class="pj-field"><span class="k">'+esc(formatFecha(b.fecha||''))+'</span><span class="v" style="color:'+(ap?'#22c55e':'#f5c518')+'">'+(ap?'🎁 aplicado':'⏳ pendiente')+(b.pct?(' '+b.pct+'%'):'')+'</span></div>'; }).join(''):'<div class="small" style="color:#5a6474">Sin bonos registrados.</div>')
     + '</div>';
   let totC=0, totR=0;
@@ -4928,7 +5121,7 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
     +     '<div style="min-width:0;flex:1"><div style="font-size:17px;font-weight:900">'+esc(u)
     +       ' <span title="Push" style="opacity:'+(fl.push?1:.25)+'">🔔</span><span title="App" style="opacity:'+(fl.app?1:.25)+'">📱</span>'+'</div>'
     +       '<div class="small" style="color:#8b949e">'+(beta && estado.resumen?estado.resumen.totalOps+' registros en el historial':ops.length+' operaciones disponibles')+'</div></div>'
-    +     '<button class="mini-btn yellow" title="Usuario, clave y teléfono para que pueda entrar a la plataforma" onclick="pjDatosIngreso(\''+uEsc+'\')">🔑 Ingreso</button>'
+    +     '<button class="mini-btn yellow" title="Su usuario y su clave: para pasárselos o cambiarla" onclick="pjDatosIngreso(\''+uEsc+'\')">🔑 Clave</button>'
     +     '<button class="mini-btn green" title="Escribirle por el chat del portal, aunque nunca haya escrito" onclick="nodoChatNuevo(\''+uEsc+'\')">💬 Mensaje</button>'
     +     '<button class="mini-btn blue" onclick="crmCopiarPromo(\''+uEsc+'\')">📋 Promo</button>'
     +     '<button class="mini-btn green" onclick="crmPushIndividual(\''+uEsc+'\')">📲 Push</button>'
@@ -4936,11 +5129,17 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
     +     '<button class="mini-btn blue" title="Igual que el anterior pero lo abre en Retirar." onclick="crmEnlaceAcceso(\''+uEsc+'\',\'RETIRAR\')">🔗 Retirar</button>'
     +     '<button class="mini-btn gray" onclick="cerrarPerfilJugador()" style="font-weight:800">✕</button>'
     +   '</div>'
+    +   '<div class="ver-jugador solo-avisos" data-usuario="'+esc(u)+'"></div>'
     +   '<div class="pj-body">'
-    +     '<div class="pj-rail">'+(localSinOficina?'<div class="small" style="color:#fbbf24;margin-bottom:10px">Datos locales sin oficina identificada. No integran el resumen del servidor.</div>':'')+railIdent
+    // El aviso amarillo "Datos locales sin oficina identificada" arriba de la identidad se fue: salía
+    // en casi todas las fichas (la base local nunca guarda la oficina) y se leía como "esta ficha
+    // está mal". Lo local que no figura en el servidor sigue abajo, en la actividad, con su rótulo.
+    +     '<div class="pj-rail">'+railIdent
     +       '<div class="pj-card" id="pjFichaBox">'
     +         (vista.fichaHtml || '<h4>📱 Teléfonos y validaciones</h4><div class="small" style="color:#8b949e">Cargando ficha…</div>')+'</div>'
-    +       railInstr+railBonos+railResumen
+    +       railInstr
+    +       '<div class="pj-card" id="pjCobroBox">'+(vista.cobroHtml || '<h4>🏦 Cuentas de cobro y otros usuarios</h4><div class="small" style="color:#8b949e">Consultando…</div>')+'</div>'
+    +       railBonos+railResumen
     +       (beta && (estado.identidadLoaded || (estado.identidad && estado.identidad.length) || estado.identidadError)
               ? '<div class="pj-card"><h4>🔎 Observaciones de identidad</h4>'
                 + (estado.identidadLocalesDisponibles===false ? '<div class="small" style="color:#8b949e;margin-bottom:6px">Vista de observaciones locales aún no sincronizada en servidor.</div>' : (estado.identidadLocalesDisponibles===true ? '<div class="small" style="color:#22c55e;margin-bottom:6px">Incluye observaciones locales sincronizadas.</div>' : ''))
@@ -4978,6 +5177,7 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
   window.__perfilJugadorAbierto = uLow;
   if(!vistaPrevia) try{ void _pjCargarFicha(u); }catch(_e){}   // teléfonos (actual + históricos), validaciones y alertas
   if(!vistaPrevia) try{ void _pjCargarFicha(u); }catch(_e){}   // teléfonos (actual + históricos), validaciones y alertas
+  if(!vistaPrevia) try{ void _pjCargarCobro(u); }catch(_e){}
   if(!vistaPrevia) try{ void window.NodoPersistenciaSync?.sync?.({ pc: vista.pc }); }catch(_e){}
   if(!vistaPrevia) void window.pjPerfilConsultar(false,false);
   else window.NodoPerfilConsulta?.rendered(u);
@@ -7681,6 +7881,8 @@ async function deshacerOperacion(id, usuario, tipoOriginal, monto, bilId){
       toast("⚠ Se revirtió en Agentes pero no encontré el movimiento "+id+" para marcarlo","red");
       console.error("[deshacer] ningún movimiento con id "+id);
     }
+    // Deshecha la carga, lo que NODO recordaba de su bono ya no vale: se vuelve a preguntar.
+    try{ if(typeof window.nodoBonoOlvidar === 'function') window.nodoBonoOlvidar(usuario); }catch(_e){}
     await registrarEnHistorial({usuario, tipo:tipoReversion, monto:montoNum,
       billetera_id:bil?bil.ID_BILLETERA:null, billetera_nombre:bil?bil.NOMBRE_VISIBLE:null,
       origen:'MANUAL', estado:(ok&&chuOk)?'OK':'ERROR',
@@ -8700,13 +8902,116 @@ async function reincluirRetiroBlacklist(historialId){
   renderHistorialUnificado();
 }
 
-// Modal de la Blacklist 24hs — TODOS los usuarios con retiro en las últimas 24hs (todas las
-// oficinas, sin filtrar por pcOperativa: buscamos reincidencia CRUZADA entre oficinas), agrupados
-// y ordenados por reincidencia. Adoptado del NODO hermano (2026-07-02).
-async function mostrarBlacklist24h(dias, diaISO){
+// Modal de la Blacklist (adoptado del NODO hermano, 2026-07-02). Juan, 16/12: ya puede quedar cerrada a la propia
+// oficina (las otras se suman con una casilla), con buscador de usuario o titular, filtro por turno, y "la misma
+// persona desde varios usuarios": los que cobraron a la misma cuenta o a nombre del mismo titular. Con el nombre
+// igual NODO lo da por seguro; si sólo se parece (una palabra de más, una o dos letras distintas) lo muestra igual,
+// marcado como duda, para que decida el operador.
+var _BL_TURNOS = { todos:null, manana:[6,14], tarde:[14,22], noche:[22,6] };
+function _blEnTurno(ms, turno){
+  const t = _BL_TURNOS[turno]; if(!t) return true;
+  const h = new Date(ms).getHours();
+  return t[0] < t[1] ? (h >= t[0] && h < t[1]) : (h >= t[0] || h < t[1]);
+}
+// Palabras del titular sin tildes ni conectores ("de", "la", "del").
+function _blPalabras(t){ return _bl24Norm(t).replace(/[^a-z ]/g,' ').split(' ').filter(function(p){ return p.length > 2 && !/^(del|las|los)$/.test(p); }); }
+function _blDistancia(a, b){
+  if(Math.abs(a.length - b.length) > 2) return 3;
+  let prev = []; for(let j = 0; j <= b.length; j++) prev[j] = j;
+  for(let i = 1; i <= a.length; i++){
+    const cur = [i];
+    for(let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j-1] + 1, prev[j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+// ¿Dos titulares son la misma persona? 'seguro' = las mismas palabras en cualquier orden; 'duda' = se parecen
+// (todas las de uno están en el otro, o difieren en una o dos letras); null = no.
+function _blMismoTitular(a, b){
+  const pa = _blPalabras(a), pb = _blPalabras(b);
+  if(pa.length < 2 || pb.length < 2) return null;
+  const ka = pa.slice().sort().join(' '), kb = pb.slice().sort().join(' ');
+  if(ka === kb) return 'seguro';
+  const sa = new Set(pa), sb = new Set(pb);
+  let comunes = 0; sa.forEach(function(p){ if(sb.has(p)) comunes++; });
+  if(comunes >= 2 && (comunes === sa.size || comunes === sb.size)) return 'duda';
+  if(ka.length >= 8 && _blDistancia(ka, kb) <= 2) return 'duda';
+  return null;
+}
+// Junta a los usuarios que cobraron a la misma cuenta o al mismo titular.
+// → [{ usuarios:[{usuario,veces}], titulares:[], cuentas:[], seguro, cruces, retiros:[] }] (sólo grupos de 2+ usuarios)
+function _blMismaPersona(retiros){
+  const padre = {};
+  const raiz = function(x){ while(padre[x] !== x){ padre[x] = padre[padre[x]]; x = padre[x]; } return x; };
+  const unir = function(a, b){ a = raiz(a); b = raiz(b); if(a !== b) padre[b] = a; };
+  const porClave = {}, titDe = {}, dueno = {};
+  retiros.forEach(function(r){
+    const u = String(r.usuario||'').toLowerCase(); if(!u) return;
+    if(!(u in padre)) padre[u] = u;
+    const x = _bl24DeNotas(r.notas);
+    r._tit = String(x.titular||'').trim(); r._dest = _bl24Destino(x.destino);
+    if(r._dest){ const k = 'd:' + r._dest; if(porClave[k]) unir(porClave[k], u); else porClave[k] = u; }
+    const pal = _blPalabras(r._tit);
+    if(pal.length >= 2){
+      const kt = pal.slice().sort().join(' '); r._kt = kt;
+      if(!titDe[kt]) titDe[kt] = r._tit;
+      if(dueno[kt]) unir(dueno[kt], u); else dueno[kt] = u;
+    }
+  });
+  // Lo seguro ya está unido. Los parecidos se comparan sólo entre titulares que comparten el comienzo de una palabra.
+  const seguroDe = {}; Object.keys(padre).forEach(function(u){ seguroDe[u] = raiz(u); });
+  const cubetas = {};
+  Object.keys(titDe).forEach(function(kt){ kt.split(' ').forEach(function(p){ const c = p.slice(0, 4); (cubetas[c] = cubetas[c] || []).push(kt); }); });
+  const vistos = {};
+  Object.keys(cubetas).forEach(function(c){
+    const l = cubetas[c]; if(l.length > 80) return;   // apellido muy común: no se compara todo contra todo
+    for(let i = 0; i < l.length; i++) for(let j = i + 1; j < l.length; j++){
+      const a = l[i], b = l[j], par = a < b ? a + '|' + b : b + '|' + a;
+      if(vistos[par]) continue; vistos[par] = 1;
+      if(_blMismoTitular(a, b) !== 'duda') continue;
+      const ra = raiz(dueno[a]), rb = raiz(dueno[b]);
+      if(ra === rb) continue;
+      unir(ra, rb);
+    }
+  });
+  const grupos = {};
+  retiros.forEach(function(r){
+    const u = String(r.usuario||'').toLowerCase(); if(!u || !(u in padre)) return;
+    const k = raiz(u);
+    const g = grupos[k] = grupos[k] || { usu:{}, tits:{}, ctas:{}, retiros:[], seguro:true };
+    g.usu[u] = g.usu[u] || { usuario:r.usuario, veces:0 }; g.usu[u].veces++;
+    if(r._tit) g.tits[r._tit] = 1;
+    if(r._dest) g.ctas[r._dest] = 1;
+    g.retiros.push(r);
+  });
+  // Un grupo es "seguro" si cada usuario quedó unido al resto sin pasar por un parecido.
+  Object.keys(grupos).forEach(function(k){
+    const g = grupos[k], raicesSeguras = new Set(Object.keys(g.usu).map(function(u){ return seguroDe[u]; }));
+    g.seguro = raicesSeguras.size === 1;
+  });
+  return Object.values(grupos).filter(function(g){ return Object.keys(g.usu).length >= 2; }).map(function(g){
+    const rs = g.retiros.filter(function(r){ return !r._parcial; }).sort(function(a, b){ return a._t - b._t; });
+    let cruces = 0;
+    for(let i = 1; i < rs.length; i++){
+      if(String(rs[i].usuario||'').toLowerCase() !== String(rs[i-1].usuario||'').toLowerCase() && rs[i]._t - rs[i-1]._t < _BL_H24) cruces++;
+    }
+    return { usuarios: Object.values(g.usu).sort(function(a, b){ return b.veces - a.veces; }), titulares: Object.keys(g.tits),
+             cuentas: Object.keys(g.ctas), seguro: g.seguro, cruces: cruces, retiros: g.retiros };
+  }).sort(function(a, b){ return (b.cruces - a.cruces) || (b.seguro - a.seguro) || (b.retiros.length - a.retiros.length); });
+}
+// Que el texto buscado esté en el usuario o en el titular (sin tildes, palabras en cualquier orden).
+function _blCoincide(q, usuario, titulares){
+  const pal = _bl24Norm(q).split(' ').filter(Boolean); if(!pal.length) return true;
+  const texto = _bl24Norm(String(usuario||'') + ' ' + (titulares||[]).join(' '));
+  return pal.every(function(p){ return texto.indexOf(p) >= 0; });
+}
+
+async function mostrarBlacklist24h(dias, diaISO, opts){
+  const prev = window._blState || {};
   const modoDia = !!(diaISO && /^\d{4}-\d{2}-\d{2}$/.test(String(diaISO)));
   const _dias = Math.max(1, Number(dias)||1);
-  window._blState = { dias:_dias, diaISO: modoDia ? String(diaISO) : '' };
+  const st = window._blState = { dias:_dias, diaISO: modoDia ? String(diaISO) : '',
+    todas: (opts && 'todas' in opts) ? !!opts.todas : !!prev.todas, q: prev.q || '', turno: prev.turno || 'todos' };
   const _lbl = modoDia ? ('día '+String(diaISO)) : (_dias===1 ? 'últimas 24hs' : ('últimos '+_dias+' días'));
   abrirModal('🚫 Blacklist · retiros dobles · '+_lbl,
     '<div style="padding:8px 0;color:var(--muted)">Cargando retiros ('+_lbl+')...</div>', null, 'Cerrar');
@@ -8717,22 +9022,32 @@ async function mostrarBlacklist24h(dias, diaISO){
     try{ await cargarOperacionesAgente(); }catch(_e){}
   }
 
-  // Controles (período rodante + día puntual) — se muestran también en el estado vacío.
+  // Controles: período rodante, día puntual, turno, buscador y otras oficinas. Se pintan una sola vez: el buscador
+  // sólo repinta la lista de abajo, así no se pierde lo que el operador está escribiendo.
   const _hoyISO = _blIsoDay(0), _ayerISO = _blIsoDay(1), _anteISO = _blIsoDay(2);
   const _btnDia = function(iso, label){
     const on = modoDia && String(diaISO)===iso;
     return '<button class="mini-btn '+(on?'yellow':'gray')+'" style="font-size:11px" onclick="mostrarBlacklist24h(0,\''+iso+'\')">'+label+'</button>';
   };
+  const _sel = 'font-size:12px;padding:4px 8px;background:#161b22;border:1px solid #30363d;color:#e6edf3;border-radius:8px';
   const _controles =
-      '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;padding-bottom:9px;border-bottom:1px solid rgba(255,255,255,.08)">'
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">'
     +   '<label style="font-size:12px;color:var(--muted)">📅 Período:</label>'
-    +   '<select onchange="mostrarBlacklist24h(this.value,\'\')" style="font-size:12px;padding:4px 8px;background:#161b22;border:1px solid #30363d;color:'+(modoDia?'#6b7688':'#e6edf3')+';border-radius:8px">'
+    +   '<select onchange="mostrarBlacklist24h(this.value,\'\')" style="'+_sel+(modoDia?';color:#6b7688':'')+'">'
     +     [1,2,3,7,15,30].map(function(d){ return '<option value="'+d+'"'+(!modoDia&&_dias===d?' selected':'')+'>'+(d===1?'Últimas 24hs':(d+' días'))+'</option>'; }).join('')
     +   '</select>'
     +   '<span style="color:#3a4356;margin:0 2px">|</span>'
     +   '<label style="font-size:12px;color:var(--muted)">🎯 Día puntual:</label>'
     +   _btnDia(_hoyISO,'Hoy') + _btnDia(_ayerISO,'Ayer') + _btnDia(_anteISO,'Anteayer')
-    +   '<input type="date" value="'+(modoDia?String(diaISO):'')+'" max="'+_hoyISO+'" onchange="if(this.value)mostrarBlacklist24h(0,this.value)" style="font-size:12px;padding:3px 6px;background:#161b22;border:1px solid #30363d;color:#e6edf3;border-radius:8px">'
+    +   '<input type="date" value="'+(modoDia?String(diaISO):'')+'" max="'+_hoyISO+'" onchange="if(this.value)mostrarBlacklist24h(0,this.value)" style="'+_sel+';padding:3px 6px">'
+    + '</div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;padding-bottom:9px;border-bottom:1px solid rgba(255,255,255,.08)">'
+    +   '<input id="blBuscar" type="text" placeholder="Buscar usuario o titular…" value="'+escapeHtml(st.q)+'" oninput="blFiltrar(this.value)" style="'+_sel+';min-width:200px;flex:1;max-width:320px">'
+    +   '<label style="font-size:12px;color:var(--muted)">🕑 Turno:</label>'
+    +   '<select onchange="blTurno(this.value)" style="'+_sel+'">'
+    +     [['todos','Todos'],['manana','Mañana (06 a 14)'],['tarde','Tarde (14 a 22)'],['noche','Noche (22 a 06)']].map(function(t){ return '<option value="'+t[0]+'"'+(st.turno===t[0]?' selected':'')+'>'+t[1]+'</option>'; }).join('')
+    +   '</select>'
+    +   '<label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" onchange="blOtrasOficinas(this.checked)"'+(st.todas?' checked':'')+'> Sumar otras oficinas</label>'
     + '</div>';
 
   try {
@@ -8750,14 +9065,15 @@ async function mostrarBlacklist24h(dias, diaISO){
       hasta = new Date().toISOString();
     }
 
-    let { data, error } = await supabaseClient
+    let consulta = supabaseClient
       .from('historial_ops')
       .select('id, usuario, monto, billetera_nombre, estado, origen, created_at, pc_codigo, notas, chunior_movimiento_id')
       .eq('tipo', 'RETIRO')
       .gte('created_at', desde)
-      .lte('created_at', hasta)
-      .order('created_at', { ascending: false })
-      .limit(3000);
+      .lte('created_at', hasta);
+    const propias = (typeof pcAliasesHist === 'function') ? pcAliasesHist() : null;
+    if(!st.todas && propias && propias.length) consulta = consulta.in('pc_codigo', propias);
+    let { data, error } = await consulta.order('created_at', { ascending: false }).limit(3000);
     if(error) throw error;
     data = (data || []).filter(function(r){
       if(/\[BL_EXCLUIDO\]/.test(String(r.notas||''))) return false;
@@ -8791,115 +9107,171 @@ async function mostrarBlacklist24h(dias, diaISO){
     Object.values(porUsuario).forEach(function(g){
       g.retiros.sort(function(a,b){ return new Date(a.created_at) - new Date(b.created_at); });
       let anchor = null;
-      g.dobles = 0; g.doblesDia = 0;
       g.retiros.forEach(function(r){
         r._t = new Date(r.created_at).getTime();
         r._parcial = _blEsParcial(r);
         r._doble = false; r._gap = null;
+        r._enDia = !modoDia || (r._t >= dayStartMs && r._t <= dayEndMs);
         if(r._parcial) return;                 // parcial: no ancla, no doble
         if(anchor){
           r._gap = r._t - anchor._t;
-          if(r._gap < _BL_H24){
-            r._doble = true; g.dobles++;
-            if(!modoDia || (r._t >= dayStartMs && r._t <= dayEndMs)) g.doblesDia++;
-          }
+          if(r._gap < _BL_H24) r._doble = true;
         }
         anchor = r;
       });
-      g.doblesShow = modoDia ? g.doblesDia : g.dobles;
+    });
+    // La misma persona desde varios usuarios (necesita _t y _parcial de arriba).
+    const personas = _blMismaPersona(data);
+    const personaDe = {};
+    personas.forEach(function(p){ p.usuarios.forEach(function(x){ personaDe[String(x.usuario).toLowerCase()] = p; }); });
+    Object.keys(porUsuario).forEach(function(k){
+      const g = porUsuario[k];
+      g.titulares = Array.from(new Set(g.retiros.map(function(r){ return r._tit; }).filter(Boolean)));
+      g.persona = personaDe[k] || null;
     });
 
-    let lista = Object.values(porUsuario).sort(function(a,b){
-      if(b.doblesShow !== a.doblesShow) return b.doblesShow - a.doblesShow;
-      if(b.count !== a.count) return b.count - a.count;
-      return b.total - a.total;
-    });
-    // En modo día solo mostramos usuarios con al menos un doble que aterriza ese día (auditoría).
-    let ocultosSingles = 0;
-    if(modoDia){
-      const conDoble = lista.filter(function(g){ return g.doblesShow >= 1; });
-      ocultosSingles = lista.length - conDoble.length;
-      lista = conDoble;
-    }
-    const reincidentes = lista.filter(function(g){ return g.doblesShow >= 1; }).length;
-
-    let filas = '';
-    lista.forEach(function(g){
-      const dob = g.doblesShow;
-      let bg = 'transparent', borde = 'rgba(255,255,255,.08)';
-      if(dob >= 2){ bg = 'rgba(220,40,40,.14)';  borde = 'rgba(220,40,40,.5)'; }
-      else if(dob === 1){ bg = 'rgba(230,160,40,.12)'; borde = 'rgba(230,160,40,.45)'; }
-      const esCross = [...g.pcs].some(function(pc){ return pc && pc !== pcOperativa; });
-      const crossBadge = esCross
-        ? '<span class="badge badge-danger" style="font-size:9px;padding:2px 6px;margin-left:6px">🚨 otra PC</span>' : '';
-      const pcsTxt = [...g.pcs].join(', ') || '—';
-      const countBadge = '<span style="display:inline-block;min-width:22px;text-align:center;font-weight:800;border-radius:6px;padding:2px 7px;'
-        + (dob>=2?'background:#dc2828;color:#fff':dob===1?'background:#e6a028;color:#1a1205':'background:#2a3344;color:#c0cad8')
-        + '">'+dob+'</span>';
-      const uKey = 'bl_'+btoa(unescape(encodeURIComponent(g.usuario))).replace(/[^a-zA-Z0-9]/g,'');
-      const _fl = (window._crmFlags||{})[String(g.usuario||'').toLowerCase()];
-      const flagsTxt = ' <span title="Push: '+(_fl&&_fl.push?'sí':'no')+'" style="opacity:'+(_fl&&_fl.push?1:.28)+'">🔔</span><span title="App instalada: '+(_fl&&_fl.app?'sí':'no')+'" style="opacity:'+(_fl&&_fl.app?1:.28)+'">📱</span>';
-      filas += '<tr style="background:'+bg+';border-top:1px solid '+borde+';cursor:pointer" onclick="(function(e){var d=document.getElementById(\''+uKey+'\');if(d)d.classList.toggle(\'hidden\');})()" title="Ver retiros individuales">'
-        + '<td style="padding:7px 8px"><span style="color:#7c8aa0">▸</span> <b>'+escapeHtml(g.usuario)+'</b>'+flagsTxt+crossBadge+'</td>'
-        + '<td style="padding:7px 8px;text-align:center">'+countBadge+'<div class="small" style="color:#7c8aa0;font-size:10px">'+g.count+' retiros</div></td>'
-        + '<td style="padding:7px 8px;text-align:right;white-space:nowrap"><b>'+money(g.total)+'</b></td>'
-        + '<td style="padding:7px 8px;font-size:11px;color:#9aa4b2;white-space:nowrap">'+escapeHtml(formatFecha(g.ultima))+'</td>'
-        + '<td style="padding:7px 8px;font-size:11px;color:#9aa4b2">'+escapeHtml(pcsTxt)+'</td>'
-        + '</tr>';
-      let subRetiros = '';
-      g.retiros.forEach(function(r){
-        // Color: doble = rojo · parcial = azul · normal/ancla = gris. En modo día atenúo el retrovisor.
-        const fueraDia = modoDia && (r._t < dayStartMs || r._t > dayEndMs);
-        let col = '#c0cad8', barra = 'transparent', tag = '';
-        if(r._parcial){ col = '#7aa7ff'; barra = '#3b82f6'; tag = ' <span style="color:#7aa7ff">· parcial (no cuenta)</span>'; }
-        else if(r._doble){ col = '#ff9a9a'; barra = '#dc2828'; tag = ' <span style="color:#ff9a9a;font-weight:700">· DOBLE</span>'; }
-        const gapTxt = (r._gap!=null)
-          ? ' · <span style="color:'+(r._doble?'#ff9a9a':'#7c8aa0')+'">'+_blFmtGap(r._gap)+' del anterior</span>'
-          : ' · <span style="color:#7c8aa0">1º del período</span>';
-        const nTxt = r.chunior_movimiento_id
-          ? '<span style="color:#8fce9b">N° '+escapeHtml(String(r.chunior_movimiento_id))+'</span>'
-          : '<span style="color:#7c8aa0">sin N°</span>';
-        subRetiros += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0 5px 8px;border-top:1px solid rgba(255,255,255,.06);border-left:3px solid '+barra+';font-size:12px;opacity:'+(fueraDia?'.55':'1')+'">'
-          + '<span style="color:'+col+'">'+escapeHtml(formatFecha(r.created_at))+' · <b>'+money(Math.abs(Number(r.monto)||0))+'</b> · '+escapeHtml(r.billetera_nombre||'—')+' · '+nTxt+tag+gapTxt+(fueraDia?' <span style="color:#7c8aa0">(día previo)</span>':'')+'</span>'
-          + '<button class="mini-btn yellow" style="font-size:10px" onclick="event.stopPropagation();excluirRetiroBlacklistModal(\''+escapeHtml(String(r.id))+'\',this)">🚫 Quitar</button>'
-          + '</div>';
-      });
-      filas += '<tr id="'+uKey+'" class="hidden"><td colspan="5" style="padding:6px 14px;background:#10141d">'
-        + '<div class="small" style="color:var(--muted);margin-bottom:2px">Retiros'+(modoDia?' (incluye 24h previas para el par cruzado)':'')+' — <span style="color:#ff9a9a">DOBLE</span> = &lt;24h del anterior · <span style="color:#7aa7ff">parcial</span> no cuenta · Quitar = excluir:</div>'
-        + subRetiros + '</td></tr>';
-    });
-
-    if(modoDia && !lista.length){
-      if(body) body.innerHTML = _controles
-        + '<div class="ok-box" style="padding:12px">✅ Sin retiros dobles el '+String(diaISO)+'.'
-        + (ocultosSingles?'<div class="small" style="margin-top:4px;color:var(--muted)">'+ocultosSingles+' usuario(s) con un solo retiro (sin doble).</div>':'')
-        + '</div>';
-      return;
-    }
-
-    if(body) body.innerHTML = _controles
-      + '<div style="display:flex;gap:12px;margin-bottom:10px;flex-wrap:wrap;align-items:center;font-size:13px">'
-      +   '<span>👥 <b>'+lista.length+'</b> '+(modoDia?'con doble':'usuarios')+'</span>'
-      +   '<span>↩️ <b>'+data.length+'</b> retiros'+(modoDia?' (con retrovisor)':'')+'</span>'
-      +   (reincidentes ? '<span style="color:#ffb86b">🔁 <b>'+reincidentes+'</b> con retiro doble</span>' : '')
-      +   (modoDia && ocultosSingles ? '<span style="color:#7c8aa0">· '+ocultosSingles+' con 1 solo retiro (ocultos)</span>' : '')
-      + '</div>'
-      + '<div style="max-height:52vh;overflow:auto;border:1px solid rgba(255,255,255,.08);border-radius:10px">'
-      +   '<table style="width:100%;border-collapse:collapse;font-size:13px">'
-      +     '<thead><tr style="position:sticky;top:0;background:#161b26;z-index:1">'
-      +       '<th style="padding:8px;text-align:left">Usuario</th>'
-      +       '<th style="padding:8px;text-align:center">Dobles</th>'
-      +       '<th style="padding:8px;text-align:right">Total</th>'
-      +       '<th style="padding:8px;text-align:left">Último</th>'
-      +       '<th style="padding:8px;text-align:left">Oficina</th>'
-      +     '</tr></thead>'
-      +     '<tbody>'+filas+'</tbody>'
-      +   '</table>'
-      + '</div>';
+    st.datos = { porUsuario:porUsuario, personas:personas, total:data.length, modoDia:modoDia, diaISO:String(diaISO||''), propias:propias || [] };
+    if(body) body.innerHTML = _controles + '<div id="blResultados"></div>';
+    _blPintar();
   } catch(e){
+    console.warn('[blacklist]', e && e.message);
     const body = document.getElementById('modalBody') || document.querySelector('#modal .modal-body');
-    if(body) body.innerHTML = '<div class="err-box" style="padding:12px">Error cargando blacklist: '+escapeHtml(e.message||'')+'</div>';
+    if(body) body.innerHTML = '<div class="err-box" style="padding:12px">No se pudo cargar la blacklist. Probá de nuevo.</div>';
   }
+}
+window.mostrarBlacklist24h = mostrarBlacklist24h;
+window.blFiltrar = function(v){
+  const st = window._blState || {}; st.q = String(v || '');
+  clearTimeout(window._blFiltrarT); window._blFiltrarT = setTimeout(_blPintar, 150);
+};
+window.blTurno = function(v){ const st = window._blState || {}; st.turno = _BL_TURNOS.hasOwnProperty(v) ? v : 'todos'; _blPintar(); };
+window.blOtrasOficinas = function(on){ const st = window._blState || {}; mostrarBlacklist24h(st.dias, st.diaISO, { todas: !!on }); };
+
+// Pinta la lista con el buscador y el turno elegidos (sin volver a pedir los retiros).
+function _blPintar(){
+  const st = window._blState || {}, d = st.datos, caja = document.getElementById('blResultados');
+  if(!caja || !d) return;
+  const modoDia = d.modoDia, turno = st.turno || 'todos';
+  const propias = new Set((d.propias || []).map(function(x){ return String(x).toUpperCase(); }));
+  const cuenta = function(r){ return r._enDia && _blEnTurno(r._t, turno); };
+  const lista = Object.values(d.porUsuario).filter(function(g){
+    g.doblesShow = g.retiros.filter(function(r){ return r._doble && cuenta(r); }).length;
+    g.enTurno = g.retiros.some(cuenta);
+    if(!g.enTurno) return false;
+    if(modoDia && g.doblesShow < 1) return false;   // en modo día, sólo los que tienen un doble ese día (auditoría)
+    return _blCoincide(st.q, g.usuario, g.titulares);
+  }).sort(function(a,b){
+    if(b.doblesShow !== a.doblesShow) return b.doblesShow - a.doblesShow;
+    if(b.count !== a.count) return b.count - a.count;
+    return b.total - a.total;
+  });
+  const personas = d.personas.filter(function(p){
+    if(!p.retiros.some(cuenta)) return false;
+    return _blCoincide(st.q, p.usuarios.map(function(x){ return x.usuario; }).join(' '), p.titulares);
+  });
+  const reincidentes = lista.filter(function(g){ return g.doblesShow >= 1; }).length;
+
+  // La misma persona desde varios usuarios.
+  const corto = 'max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+  let bloquePersonas = '';
+  if(personas.length){
+    bloquePersonas = '<div style="margin-bottom:12px">'
+      + '<div style="font-size:13px;font-weight:800;color:#e9d5ff;margin-bottom:6px">👥 La misma persona desde varios usuarios ('+personas.length+')</div>'
+      + '<div style="display:grid;gap:6px;max-height:26vh;overflow:auto">'
+      + personas.map(function(p){
+          const borde = p.seguro ? 'rgba(220,40,40,.55)' : 'rgba(230,160,40,.55)';
+          const fondo = p.seguro ? 'rgba(220,40,40,.10)' : 'rgba(230,160,40,.10)';
+          const etiqueta = p.seguro
+            ? '<span style="background:#dc2828;color:#fff;border-radius:6px;padding:1px 7px;font-size:11px;font-weight:800">Misma cuenta o titular</span>'
+            : '<span style="background:#e6a028;color:#1a1205;border-radius:6px;padding:1px 7px;font-size:11px;font-weight:800">Se parecen · revisá</span>';
+          const usuarios = p.usuarios.map(function(x){ return '<b>'+escapeHtml(x.usuario)+'</b> ×'+x.veces; }).join(' · ');
+          return '<div style="border:1px solid '+borde+';background:'+fondo+';border-radius:8px;padding:7px 10px;font-size:12px;min-width:0">'
+            + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+etiqueta+'<span style="'+corto+'">'+usuarios+'</span></div>'
+            + (p.titulares.length ? '<div style="color:#c0cad8;margin-top:3px;'+corto+'">Titular: '+escapeHtml(p.titulares.slice(0,4).join(' / '))+(p.titulares.length>4?' …':'')+'</div>' : '')
+            + (p.cuentas.length ? '<div style="color:#9aa4b2;margin-top:2px;'+corto+'">Cuenta: '+escapeHtml(p.cuentas.slice(0,3).join(' / '))+(p.cuentas.length>3?' …':'')+'</div>' : '')
+            + (p.cruces ? '<div style="color:#ff9a9a;font-weight:700;margin-top:3px">⚠ Cobró de nuevo desde otro usuario antes de las 24 h ('+p.cruces+(p.cruces===1?' vez':' veces')+')</div>' : '')
+            + '</div>';
+        }).join('')
+      + '</div></div>';
+  }
+
+  if(!lista.length){
+    caja.innerHTML = bloquePersonas + '<div class="ok-box" style="padding:12px">'
+      + (st.q ? '✅ Nadie con «'+escapeHtml(st.q)+'» en este período.' : modoDia ? '✅ Sin retiros dobles el '+escapeHtml(d.diaISO)+'.' : '✅ Sin retiros en ese turno.')
+      + '</div>';
+    return;
+  }
+
+  let filas = '';
+  lista.forEach(function(g){
+    const dob = g.doblesShow;
+    let bg = 'transparent', borde = 'rgba(255,255,255,.08)';
+    if(dob >= 2){ bg = 'rgba(220,40,40,.14)';  borde = 'rgba(220,40,40,.5)'; }
+    else if(dob === 1){ bg = 'rgba(230,160,40,.12)'; borde = 'rgba(230,160,40,.45)'; }
+    // "Otra PC" = cobró también en otra oficina (P4 se guarda como P4, PC4 o SANCHEZ: son la misma).
+    const esCross = [...g.pcs].some(function(pc){ return pc && (propias.size ? !propias.has(String(pc).toUpperCase()) : pc !== pcOperativa); });
+    const crossBadge = esCross
+      ? '<span class="badge badge-danger" style="font-size:9px;padding:2px 6px;margin-left:6px">🚨 otra PC</span>' : '';
+    const otros = g.persona ? g.persona.usuarios.filter(function(x){ return String(x.usuario).toLowerCase() !== String(g.usuario).toLowerCase(); }).map(function(x){ return x.usuario; }) : [];
+    const personaBadge = otros.length
+      ? '<span title="Cobra también desde: '+escapeHtml(otros.join(', '))+'" style="margin-left:6px;font-size:10px;font-weight:800;border-radius:6px;padding:1px 6px;'+(g.persona.seguro?'background:rgba(168,85,247,.25);color:#e9d5ff':'background:rgba(230,160,40,.2);color:#fcd9a0')+'">👥 '+(g.persona.seguro?'+':'¿+')+otros.length+(g.persona.seguro?'':'?')+'</span>' : '';
+    const pcsTxt = [...g.pcs].join(', ') || '—';
+    const countBadge = '<span style="display:inline-block;min-width:22px;text-align:center;font-weight:800;border-radius:6px;padding:2px 7px;'
+      + (dob>=2?'background:#dc2828;color:#fff':dob===1?'background:#e6a028;color:#1a1205':'background:#2a3344;color:#c0cad8')
+      + '">'+dob+'</span>';
+    const uKey = 'bl_'+btoa(unescape(encodeURIComponent(g.usuario))).replace(/[^a-zA-Z0-9]/g,'');
+    const _fl = (window._crmFlags||{})[String(g.usuario||'').toLowerCase()];
+    const flagsTxt = ' <span title="Push: '+(_fl&&_fl.push?'sí':'no')+'" style="opacity:'+(_fl&&_fl.push?1:.28)+'">🔔</span><span title="App instalada: '+(_fl&&_fl.app?'sí':'no')+'" style="opacity:'+(_fl&&_fl.app?1:.28)+'">📱</span>';
+    filas += '<tr style="background:'+bg+';border-top:1px solid '+borde+';cursor:pointer" onclick="(function(e){var d=document.getElementById(\''+uKey+'\');if(d)d.classList.toggle(\'hidden\');})()" title="Ver retiros individuales">'
+      + '<td style="padding:7px 8px"><span style="color:#7c8aa0">▸</span> <b>'+escapeHtml(g.usuario)+'</b>'+flagsTxt+crossBadge+personaBadge
+      +   (g.titulares.length ? '<div class="small" style="color:#7c8aa0;font-size:10px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escapeHtml(g.titulares.join(' / '))+'</div>' : '')
+      + '</td>'
+      + '<td style="padding:7px 8px;text-align:center">'+countBadge+'<div class="small" style="color:#7c8aa0;font-size:10px">'+g.count+' retiros</div></td>'
+      + '<td style="padding:7px 8px;text-align:right;white-space:nowrap"><b>'+money(g.total)+'</b></td>'
+      + '<td style="padding:7px 8px;font-size:11px;color:#9aa4b2;white-space:nowrap">'+escapeHtml(formatFecha(g.ultima))+'</td>'
+      + '<td style="padding:7px 8px;font-size:11px;color:#9aa4b2">'+escapeHtml(pcsTxt)+'</td>'
+      + '</tr>';
+    let subRetiros = '';
+    g.retiros.forEach(function(r){
+      // Color: doble = rojo · parcial = azul · normal/ancla = gris. Lo que queda fuera del día o del turno, atenuado.
+      const fuera = !cuenta(r);
+      let col = '#c0cad8', barra = 'transparent', tag = '';
+      if(r._parcial){ col = '#7aa7ff'; barra = '#3b82f6'; tag = ' <span style="color:#7aa7ff">· parcial (no cuenta)</span>'; }
+      else if(r._doble){ col = '#ff9a9a'; barra = '#dc2828'; tag = ' <span style="color:#ff9a9a;font-weight:700">· DOBLE</span>'; }
+      const gapTxt = (r._gap!=null)
+        ? ' · <span style="color:'+(r._doble?'#ff9a9a':'#7c8aa0')+'">'+_blFmtGap(r._gap)+' del anterior</span>'
+        : ' · <span style="color:#7c8aa0">1º del período</span>';
+      const nTxt = r.chunior_movimiento_id
+        ? '<span style="color:#8fce9b">N° '+escapeHtml(String(r.chunior_movimiento_id))+'</span>'
+        : '<span style="color:#7c8aa0">sin N°</span>';
+      subRetiros += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0 5px 8px;border-top:1px solid rgba(255,255,255,.06);border-left:3px solid '+barra+';font-size:12px;opacity:'+(fuera?'.55':'1')+'">'
+        + '<span style="color:'+col+'">'+escapeHtml(formatFecha(r.created_at))+' · <b>'+money(Math.abs(Number(r.monto)||0))+'</b> · '+escapeHtml(r.billetera_nombre||'—')+' · '+nTxt+tag+gapTxt+(modoDia&&!r._enDia?' <span style="color:#7c8aa0">(día previo)</span>':'')+'</span>'
+        + '<button class="mini-btn yellow" style="font-size:10px" onclick="event.stopPropagation();excluirRetiroBlacklistModal(\''+escapeHtml(String(r.id))+'\',this)">🚫 Quitar</button>'
+        + '</div>';
+    });
+    filas += '<tr id="'+uKey+'" class="hidden"><td colspan="5" style="padding:6px 14px;background:#10141d">'
+      + '<div class="small" style="color:var(--muted);margin-bottom:2px">Retiros'+(modoDia?' (incluye 24h previas para el par cruzado)':'')+' — <span style="color:#ff9a9a">DOBLE</span> = &lt;24h del anterior · <span style="color:#7aa7ff">parcial</span> no cuenta · Quitar = excluir:</div>'
+      + subRetiros + '</td></tr>';
+  });
+
+  caja.innerHTML = bloquePersonas
+    + '<div style="display:flex;gap:12px;margin-bottom:10px;flex-wrap:wrap;align-items:center;font-size:13px">'
+    +   '<span>👤 <b>'+lista.length+'</b> '+(modoDia?'con doble':'usuarios')+'</span>'
+    +   '<span>↩️ <b>'+d.total+'</b> retiros'+(modoDia?' (con retrovisor)':'')+'</span>'
+    +   (reincidentes ? '<span style="color:#ffb86b">🔁 <b>'+reincidentes+'</b> con retiro doble</span>' : '')
+    + '</div>'
+    + '<div style="max-height:44vh;overflow:auto;border:1px solid rgba(255,255,255,.08);border-radius:10px">'
+    +   '<table style="width:100%;border-collapse:collapse;font-size:13px">'
+    +     '<thead><tr style="position:sticky;top:0;background:#161b26;z-index:1">'
+    +       '<th style="padding:8px;text-align:left">Usuario</th>'
+    +       '<th style="padding:8px;text-align:center">Dobles</th>'
+    +       '<th style="padding:8px;text-align:right">Total</th>'
+    +       '<th style="padding:8px;text-align:left">Último</th>'
+    +       '<th style="padding:8px;text-align:left">Oficina</th>'
+    +     '</tr></thead>'
+    +     '<tbody>'+filas+'</tbody>'
+    +   '</table>'
+    + '</div>';
 }
 
 // Excluir un retiro desde el modal de blacklist (marca [BL_EXCLUIDO] y recarga el modal).
@@ -9832,6 +10204,14 @@ function tomarImagenChatFile(){
   const file=document.getElementById("chatFile").files[0];
   if(file)leerImagenChat(file);
 }
+// El cuadro de respuesta: el texto y la foto son de la conversación abierta (ver chat/cuadro-respuesta.js).
+window.NodoCuadro=NodoCuadroRespuesta.crear({
+  doc:document,
+  achicar:file=>new Promise((bien,mal)=>comprimirImagenChat(file,bien,mal)),
+  subir:base64=>subirImagenPanelChat(base64),
+  avisar:(texto,tipo)=>{try{toast(texto,tipo);}catch(_e){}},
+  ajustar:caja=>window.nodoChatInputAjustar?.(caja)
+});
 function dataUrlToBlob(dataUrl){
   const parts = String(dataUrl||"").split(",");
   if(parts.length < 2) return null;
@@ -9950,70 +10330,43 @@ window._nodoVerImagenEnCartel = function(src){
   }
   modal.style.display = 'flex';
 };
-function leerImagenChat(file){
-  if(!file.type.startsWith("image/")){
-    alert("Pegá o adjuntá una imagen válida.");
-    return;
-  }
-
-  comprimirImagenChat(file, async base64 => {
-    chatImagenBase64 = base64;
-    window.chatImagenBase64 = base64;
-    window.chatImagenUrl = null;
-    chatImagenNombre = (file.name || "captura.jpg").replace(/\.[^.]+$/, ".jpg");
-    document.getElementById("chatPreviewImg").src = chatImagenBase64;
-    document.getElementById("chatPreview").classList.add("show");
-    // Subir al Storage — guardamos la promesa para que enviarChat pueda esperarla
-    window._chatImgUploadPromise = subirImagenPanelChat(base64).then(url => {
-      if(url){ window.chatImagenUrl = url; console.log('[img panel] URL lista:', url); }
-      return url;
-    });
+function leerImagenChat(file){ window.NodoCuadro.adjuntar(file); }
+function quitarImagenChat(){ window.NodoCuadro.soltar(); }
+// Con un cartel encima (Gasto de oficina, Aprobar) la imagen es para el cartel, no para el chat que quedó detrás.
+function chatCuadroALaVista(){
+  const cuadro=document.querySelector("#viewChat .chat-compose"),r=cuadro?.getBoundingClientRect?.();
+  if(!r||!r.width||!r.height)return false;
+  return [.2,.5,.8].some(x=>{
+    const arriba=document.elementFromPoint(r.left+r.width*x,r.top+r.height/2);
+    return !arriba||cuadro.contains(arriba)||!!arriba.closest?.("#toastStack");
   });
 }
-function quitarImagenChat(){
-  chatImagenBase64="";
-  chatImagenNombre="";
-  window.chatImagenBase64="";
-  window.chatImagenUrl=null;
-  window._chatImgUploadPromise=null;
-  document.getElementById("chatFile").value="";
-  document.getElementById("chatPreviewImg").src="";
-  document.getElementById("chatPreview").classList.remove("show");
-}
+// Pegar es un solo camino. Antes había dos, éste y uno en la tecla Ctrl+V, y cada foto se subía dos veces.
 document.addEventListener("paste",async e=>{
-  const chatView = document.getElementById("viewChat");
-  const inicioView = document.getElementById("viewInicio");
-  const visible = (chatView && !chatView.classList.contains("hidden")) || (inicioView && !inicioView.classList.contains("hidden") && document.body.classList.contains("nodo-chat-open")) || document.activeElement?.id === "chatInput" || document.activeElement?.id === "v15ChatInput";
-  if(!visible)return;
-  // intento 1: clipboardData (funciona en muchos contextos)
-  const items=[...(e.clipboardData?.items||[])];
-  const imgItem=items.find(it=>it.type?.startsWith("image/"));
-  if(imgItem){const file=imgItem.getAsFile();if(file){e.preventDefault();leerImagenChat(file);return;}}
-  // intento 2: Clipboard API (más robusto en Electron)
+  if(!chatCuadroALaVista())return;
+  const imagen=[...(e.clipboardData?.items||[])].find(it=>it.type?.startsWith("image/"))?.getAsFile();
+  if(imagen){e.preventDefault();leerImagenChat(imagen);return;}
+  if(e.clipboardData?.getData?.("text/plain"))return;
+  // Windows a veces no entrega la imagen con el pegado: se lee aparte, y vale sólo si sigue abierta la misma conversación.
+  const conversacion=window.NodoCuadro.abierta();
   try{
-    const clips=await navigator.clipboard.read();
-    for(const clip of clips){
-      const t=clip.types.find(x=>x.startsWith("image/"));
-      if(t){e.preventDefault();const blob=await clip.getType(t);leerImagenChat(new File([blob],"captura.jpg",{type:t}));return;}
+    for(const clip of await navigator.clipboard.read()){
+      const tipo=clip.types.find(x=>x.startsWith("image/"));
+      if(!tipo)continue;
+      const file=new File([await clip.getType(tipo)],"captura.jpg",{type:tipo});
+      if(NodoCuadroRespuesta.misma(window.NodoCuadro.abierta(),conversacion))leerImagenChat(file);
+      return;
     }
   }catch(_e){}
 });
-document.getElementById("chatInput")?.addEventListener("keydown",async e=>{
-  if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();enviarChat();return;}
-  if((e.key==="v"||e.key==="V")&&(e.ctrlKey||e.metaKey)){
-    try{
-      const clips=await navigator.clipboard.read();
-      for(const clip of clips){
-        const t=clip.types.find(x=>x.startsWith("image/"));
-        if(t){e.preventDefault();const blob=await clip.getType(t);leerImagenChat(new File([blob],"captura.jpg",{type:t}));return;}
-      }
-    }catch(_e){}
-  }
+document.getElementById("chatInput")?.addEventListener("keydown",e=>{
+  if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();enviarChat();}
 });
 
 function verificarSolicitudes(silencioso=false){
   // Excluir SOPORTE: van al badge de Chat, no al de Solicitudes
-  const pendientes=solicitudes.filter(s=>esPendiente(s) && String(s.TIPO||s.TIPO_SOLICITUD||"").toUpperCase()!=="SOPORTE");
+  // Lo que está esperando al jugador ("No la veo") tampoco: cuando vuelve a la lista, suena como una nueva.
+  const pendientes=solicitudes.filter(s=>esPendiente(s) && String(s.TIPO||s.TIPO_SOLICITUD||"").toUpperCase()!=="SOPORTE" && !(window.nodoEsperaDe && (window.nodoEsperaDe(s)||{}).esperando));
   const ids=new Set(pendientes.map(s=>String(s.ID||s.SOLICITUD_ID||"")).filter(Boolean));
   const badge=document.getElementById("badgeSolicitudes");
   // El número del menú cuenta lo que nadie tomó, igual que la lista de Inicio. El aviso de "nueva
@@ -10140,8 +10493,10 @@ const _NODO_TONOS = {
     gain.gain.value = vol * 0.25;
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.start();
-    setTimeout(function(){ try{ osc.stop(); }catch(_e){} }, 220);
+    // El corte lo lleva el reloj del audio. Con un setTimeout, si la pantalla se trababa el pip seguía sonando
+    // hasta que se destrabara (P4, 26/12).
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.22);
   }
 };
 
@@ -10453,7 +10808,7 @@ if(enElectron){
 }
 
 // ── Saldo del agente (widget del sidebar) ─────────────────────────────────────
-async function refrescarSaldoAgente(){
+async function refrescarSaldoAgente(opts){
   if(!enElectron) return;
   const el = document.getElementById("agentBalanceVal");
   // Esto es un WIDGET: no puede meterse en el medio de una operación. La cola de Agentes serializa
@@ -10462,32 +10817,82 @@ async function refrescarSaldoAgente(){
   // a "tokens-report" y volver, así que la pantalla se movía abajo de la operación: el panel lo veía
   // como "la página se recargó durante la operación", reintentaba, y al minuto volvía a pasar. Ese
   // es el loop corto que siguen reportando las oficinas de BET300 (H-7).
-  const _conCandado = typeof _drexGlobalLock === 'function' && typeof _drexGlobalUnlock === 'function';
-  if(_conCandado && !_drexGlobalLock('saldo del agente')){
+  // Tampoco al revés (Juan, 26/12): tomaba el candado de las operaciones y, mientras leía, no se podía cargar nada.
+  // Ahora la cola no la deja entrar en el medio y la corta si entra una operación (agentes-cola-y-sesion.js).
+  if(_agentesOperando()){
     if(el && !el.textContent.trim()) el.textContent = "—";
-    return;                               // hay algo operando: se lee en el próximo minuto
+    return;                               // hay algo operando: se lee después
   }
-  if(el) el.textContent = "Cargando...";
+  const antes = el ? el.textContent.trim() : '';
+  if(el && (!(opts && opts.fondo) || !/\d/.test(antes))) el.textContent = "Cargando...";
   try{
     await window.ctrlElectron.openAgentWindow();
     const r = await callDrex("obtenerSaldoAgente");
-    if(r && r.balance && r.balance.raw){ if(el) el.textContent = r.balance.raw.trim(); }
+    if(r && r.motivo === 'CEDIDA'){ if(el) el.textContent = /\d/.test(antes) ? antes : "—"; }
+    else if(r && r.balance && r.balance.raw){ if(el) el.textContent = r.balance.raw.trim(); void _reportarFichasAgente(r, 'saldo'); }
     else if(r && r.needsLogin){ if(el) el.textContent = "🔐 Login"; }
-    else { if(el) el.textContent = "—"; }
+    else { if(el) el.textContent = "—"; window._fichasAgenteLeidasEn = Date.now() - 3 * 60000; }   // sin número: se prueba en 2 minutos, no en cada vuelta
   }catch(e){
     if(el) el.textContent = "⚠ Error";
-  }finally{
-    if(_conCandado) _drexGlobalUnlock();
+    window._fichasAgenteLeidasEn = Date.now() - 3 * 60000;
   }
 }
+// ── Fichas del agente al servidor (la encargada, 17/12) ─────────────────────────────────────────
+// Cada lectura buena de las fichas del agente va a panel_reportar_saldo_agente: el servidor guarda la última
+// por oficina (y una cada 10 min de historia) y el admin las ve todas juntas con admin_saldo_fichas_agentes.
+// Se manda si cambió o, si no cambió, cada 5 min (así el admin sabe que la lectura sigue viva). Nunca frena
+// nada: si falla, queda en la consola y se reintenta con la próxima lectura.
+const _fichasAlServidor = { valor: null, ts: 0, enCurso: false, pcInvalida: '' };
+async function _reportarFichasAgente(r, origen){
+  const v = r && r.balance ? Number(r.balance.value) : NaN;
+  if(!Number.isFinite(v)) return;
+  // La leyó el control de saldos o la revisión de movimientos: sirve igual para el número del costado.
+  window._fichasAgenteLeidasEn = Date.now();
+  try{ const el = document.getElementById("agentBalanceVal"), t = String(r.balance.raw || '').trim(); if(el && /\d/.test(t)) el.textContent = t; }catch(_e){}
+  if(!(v > 0) || _fichasAlServidor.enCurso) return;
+  if(typeof supabaseClient === 'undefined' || !supabaseClient || typeof supabaseClient.rpc !== 'function') return;
+  const pc = String((typeof pcOperativa !== 'undefined' && pcOperativa) || window.pcOperativa || '').trim().toUpperCase();
+  if(!pc || pc === _fichasAlServidor.pcInvalida) return;
+  const ahora = Date.now();
+  if(_fichasAlServidor.valor === v && ahora - _fichasAlServidor.ts < 5 * 60000) return;
+  _fichasAlServidor.enCurso = true;
+  try{
+    const op = (typeof operador !== 'undefined' && operador)
+      ? (typeof operador === 'string' ? operador : (operador.usuario || operador.nombre || '')) : '';
+    const backend = String((window._agentBackendState && window._agentBackendState.backend) || '').toLowerCase();
+    const { data, error } = await supabaseClient.rpc('panel_reportar_saldo_agente', {
+      p_secret: window.PANEL_DATA_SECRET,
+      p_pc_codigo: pc,
+      p_saldo: Math.round(v * 100) / 100,
+      p_texto: String((r.balance && r.balance.raw) || '').trim().slice(0, 80) || null,
+      p_operador: String(op || '').slice(0, 60) || null,
+      p_origen: [backend, origen, r.fuente].filter(Boolean).join(' · ').slice(0, 40) || null
+    });
+    if(error){ console.warn('[fichas→servidor]', error.message || error); return; }
+    const d = typeof data === 'string' ? JSON.parse(data) : data;
+    if(d && d.ok === true){ _fichasAlServidor.valor = v; _fichasAlServidor.ts = ahora; }
+    // El servidor sólo acepta códigos tipo P4: con otro código no se insiste en cada lectura.
+    else if(d && d.error === 'PC_INVALIDA'){ _fichasAlServidor.pcInvalida = pc; console.warn('[fichas→servidor] código de oficina no aceptado:', pc); }
+    else console.warn('[fichas→servidor]', d);
+  }catch(e){ console.warn('[fichas→servidor]', e && e.message || e); }
+  finally{ _fichasAlServidor.enCurso = false; }
+}
+window._reportarFichasAgente = _reportarFichasAgente;
+
 // La primera lectura abre la ventana de Agentes: espera su paso del arranque por etapas, que la
 // hace él mismo (login-y-realtime.js). Antes se abría a los 4 s, todavía en el login.
+// Después, sólo si nadie las leyó en 5 minutos y Agentes lleva un rato quieto: cada operación ya las hace leer
+// cuando termina (_watchdogTrigger).
+const FICHAS_FRESCAS_MS = 5 * 60000;
+const AGENTES_CALMA_MS = 25000;
 function _saldoAgenteSiToca(){
   if(window.nodoArranqueHabilitado && !window.nodoArranqueHabilitado('agentes')) return;
-  return refrescarSaldoAgente();
+  if(Date.now() - (window._fichasAgenteLeidasEn || 0) < FICHAS_FRESCAS_MS) return;
+  if(!nodoAgentesEnCalma(AGENTES_CALMA_MS)) return;
+  return refrescarSaldoAgente({ fondo:true });
 }
 if(enElectron){
-  // Refresca el saldo del agente cada 60 segundos
+  // Se fija cada 60 segundos si hace falta leer las fichas
   setInterval(_saldoAgenteSiToca, 60000);
   setTimeout(_saldoAgenteSiToca, 4000); // 4s después del load inicial
 }
@@ -10593,7 +10998,7 @@ function _wdParseMontoAR(s){
 // Estos DOS valores representan LO MISMO desde dos sistemas → deben matchear siempre.
 // Las billeteras MP son cash, no fichas — no entran acá.
 async function _watchdogLeer(){
-  let drexFichas = null, chuniorFichas = null;
+  let drexFichas = null, chuniorFichas = null, cedida = false;   // cedida: había (o entró) una operación, no se leyó
   // Si el panel YA sabe que no hay sesión, la cola cancela la lectura de abajo sin tocar Agentes y
   // r queda vacío: el poll caía en «Sin lectura de Drex» en vez de en la rama que abre el login, y
   // como nada más lo detectaba, quedaba encerrado ahí para siempre. Se arranca sabiéndolo.
@@ -10607,19 +11012,33 @@ async function _watchdogLeer(){
     const _colaOcupada = !!(window._drexCola && (window._drexCola.activo || window._drexCola.pendientes > 0));
     if(window.ctrlElectron?.drexAutomation && !_colaOcupada){
       const _wdHealth = window.NodoSalud?.begin('WORKERS');
-      const r = await _drexEncolar('obtenerSaldoAgente(watchdog)', function(){
-        return window.ctrlElectron.drexAutomation('obtenerSaldoAgente');
-      }, { silencioso:true });   // tarea de fondo: no molesta al operador con toasts
+      const r = await _drexEncolar('obtenerSaldoAgente(watchdog)', async function(){
+        const s = await window.ctrlElectron.drexAutomation('obtenerSaldoAgente');
+        // Drex contestó pero sin número: se saca de Reporte de carga y descarga. Con la página bloqueada o sin
+        // sesión no, sería otra recarga al pedo.
+        const back = String((window._agentBackendState && window._agentBackendState.backend) || '').toLowerCase();
+        if(s && s.motivo === 'CEDIDA') return s;
+        if(back === 'casinodrex' && s && !s.needsLogin && !s.pageError && !(s.balance && /\d/.test(s.balance.raw || ''))){
+          if(window._drexCola.activo && window._drexCola.activo.soltada) return DREX_CEDIDA;   // entró una operación: no se abre otra pantalla
+          const m = await window.ctrlElectron.drexAutomation('leerMovimientosCredito', { desdeMs: Date.now() });
+          if(m && ((m.ok && m.balance) || m.motivo === 'CEDIDA')) return m;
+          return Object.assign({}, s, { balance: null });
+        }
+        return s;
+      }, { silencioso:true, cede:true });   // tarea de fondo: ni toasts ni hacer esperar a una carga
+      if(r && r.motivo === 'CEDIDA') cedida = true;
       _wdHealth?.record('ALIVE', r ? 'OK' : 'DEGRADED', 'WATCHDOG_POLL');
       try{ window.NodoSalud?.agentes?.('obtenerSaldoAgente', r || { ok:false }, null); }catch(_e){}
       if(r){
         if(r.needsLogin) drexNeedsLogin = true;
-        if(r.balance && typeof r.balance.value === 'number') drexFichas = r.balance.value;
+        if(r.balance && typeof r.balance.value === 'number'){ drexFichas = r.balance.value; void _reportarFichasAgente(r, 'watchdog'); }
       }
     } else if(_colaOcupada){
+      cedida = true;
       console.log('[watchdog] fichas: hay una operación en curso → se saltea esta vuelta');
     }
   } catch(_){}
+  if(cedida) return { cedida, drexFichas:null, chuniorFichas:null, drexNeedsLogin:false, chuniorReachable:true };
   try {
     if(window.chunior){
       const data = await window.chunior.exec(
@@ -10698,6 +11117,11 @@ async function _watchdogPoll(){
   if(window._revisionFondoCorriendo){ _watchdogTrigger(15000); return; }
 
   const ahora = await _watchdogLeer();
+  if(ahora.cedida){
+    _wdActualizarUI('', '⏸ Operación en curso · próximo check al terminar');
+    _watchdogTrigger(5000);
+    return;
+  }
 
   // ── Recovery Drex: sesión cerrada → modal de login ──────────────────────
   if(ahora.drexNeedsLogin){
@@ -10784,6 +11208,7 @@ async function _watchdogPoll(){
     setTimeout(async function(){
       const recheck = await _watchdogLeer();
       _watchdog.pendingReconfirm = false;
+      if(recheck.cedida){ _wdActualizarUI('', '⏸ Operación en curso · próximo check al terminar'); _watchdogTrigger(5000); return; }
       if(recheck.drexFichas === null || recheck.chuniorFichas === null){
         _wdActualizarUI('', '⏸ Re-check abortado · sin lectura');
         return;
@@ -10825,18 +11250,21 @@ function _watchdogIniciar(){
   // así que disparamos el check después de cada operación (ver _watchdogTrigger).
 }
 
-// Trigger debounced: se llama después de cada operación. Espera unos segundos
-// para que Chunior alcance a actualizar su "Saldo Fichas" y después compara.
+// Se llama después de cada operación. Compara cuando Agentes lleva un rato quieto (Juan, 26/12): antes leía a los
+// 1,5 s de cada carga, que es justo cuando el operador acepta la siguiente, y la hacía esperar a que volviera del
+// informe. De paso Chunior ya actualizó su "Saldo Fichas" y no hay que releer por una diferencia pasajera. Si en
+// 5 minutos no hubo un rato quieto, alcanza con un hueco corto: el control no puede quedar sin correr toda una tarde.
 let _watchdogTriggerTimer = null;
+let _watchdogPedidoEn = 0;
 function _watchdogTrigger(delayMs){
-  if(_watchdog.busy > 0){
-    // Si hay otra operación en curso, postergamos
-    clearTimeout(_watchdogTriggerTimer);
-    _watchdogTriggerTimer = setTimeout(function(){ _watchdogTrigger(1500); }, 2000);
-    return;
-  }
+  if(!_watchdogPedidoEn) _watchdogPedidoEn = Date.now();
   clearTimeout(_watchdogTriggerTimer);
-  _watchdogTriggerTimer = setTimeout(_watchdogPoll, delayMs || 3000);
+  _watchdogTriggerTimer = setTimeout(function(){
+    const calma = Date.now() - _watchdogPedidoEn > 5 * 60000 ? 4000 : AGENTES_CALMA_MS;
+    if(!nodoAgentesEnCalma(calma)){ _watchdogTrigger(5000); return; }
+    _watchdogPedidoEn = 0;
+    _watchdogPoll();
+  }, delayMs || 3000);
 }
 
 if(enElectron){
@@ -10882,8 +11310,7 @@ async function chatAccionRetirar(){
 async function chatAccionResetClave(){
   const usuario = chatUsuarioActivo();
   if(!usuario){ toast("Sin chat activo","red"); return; }
-  if(!confirm(`Resetear clave de "${usuario}" a 1a2b3c4d?`)) return;
-  await resetClaveRapido(usuario, "1a2b3c4d");
+  window.cambiarClaveJugador(usuario);
 }
 
 // Valida al usuario en Agentes (casino) y lo agrega a la base de la oficina (vínculo usuario↔tel).
@@ -11263,6 +11690,10 @@ async function ejecutarVincular(usuario, telefono, desdeChat, opts){
 // El teléfono SIEMPRE se pre-carga (es el que ingresó en el portal → así el vínculo queda tel↔usuario REAL).
 function abrirModalVincular(usuarioSugerido, telefono, prefill, desdeChat){
   usuarioSugerido=String(usuarioSugerido||"").replace(/^alta-/i,"").trim(); telefono=String(telefono||"").trim();
+  // 549, 54 o 0 adelante son prefijos de marcado: si al sacarlos quedan los 10 dígitos, el número
+  // se escribe así de entrada. Había una sola respuesta correcta y el cartel la preguntaba con un
+  // "⚠ tiene 13 dígitos" y un botón "usar este" (Juan, 21/12).
+  { const t10=_altaNormTel(telefono); if(t10.length===10) telefono=t10; }
   // Guardamos lo que DECLARÓ el cliente: si el operador todavía no escribió el usuario real, el
   // cotejo igual verifica ese alias por su cuenta (antes, con el campo vacío, no se cotejaba nada).
   window.__altaUsuarioDeclarado = usuarioSugerido;
@@ -11283,7 +11714,8 @@ function abrirModalVincular(usuarioSugerido, telefono, prefill, desdeChat){
      <div id="altaPrevalBox" style="margin-top:8px"></div>`,
     async function(){
       const u=String((document.getElementById("vincUsuarioInp")||{}).value||"").trim();
-      const tel=String((document.getElementById("vincTelInp")||{}).value||"").trim();
+      const telCrudo=String((document.getElementById("vincTelInp")||{}).value||"").trim();
+      const t10=_altaNormTel(telCrudo), tel = t10.length===10 ? t10 : telCrudo;
       if(!u){ toast("Completá el usuario que creaste","red"); return; }
       if(!tel){ toast("Completá el teléfono","red"); return; }
       cerrarModal();
@@ -11723,7 +12155,12 @@ async function _altaTelRender(){
   const box=document.getElementById('altaTelBox'); if(!box) return;
   const usr=String((document.getElementById('vincUsuarioInp')||{}).value||'').trim()
          || String(window.__altaUsuarioDeclarado||'').trim();
-  const tel=String((document.getElementById('vincTelInp')||{}).value||'').replace(/\D/g,'');
+  const inpTel=document.getElementById('vincTelInp');
+  const crudo=String((inpTel||{}).value||'').replace(/\D/g,'');
+  // Con el prefijo de marcado adelante (549…) el número es el mismo: se corrige solo en el campo y
+  // no se avisa nada. El aviso de dígitos queda para cuando de verdad sobran o faltan.
+  const t10=_altaNormTel(crudo), tel = t10.length===10 ? t10 : crudo;
+  if(inpTel && tel!==crudo){ inpTel.value=tel; try{ _altaCotejoTrigger(); }catch(_e){} }
   if(!usr){ box.innerHTML=''; return; }
   const marca=usr+'|'+tel;
   if(box.__ultima===marca) return;
@@ -11770,6 +12207,21 @@ window.crmUsarTel = function(t){
   try{ toast('Teléfono cambiado a '+t,'green'); }catch(_e){}
 };
 
+// Lo que se sabe de un teléfono: sus otras cuentas, si ya cobró el bono de primer ingreso y quién más cobra en su cuenta. Una
+// sola consulta para crear, validar y Jugadores (Juan, 29/12: "la creación de usuario verifica y coteja… antes que hacerlo 3 veces").
+async function _altaAntecedentes(tel, usr){
+  const pc=(typeof pcOperativa!=='undefined'?pcOperativa:'')||window.pcOperativa||'';
+  const { data, error } = typeof window.nodoPrevalidarConsultar==='function'
+    ? await window.nodoPrevalidarConsultar(tel, usr||null, pc)
+    : await supabaseClient.rpc('panel_prevalidar_usuario',{
+        p_secret: window.PANEL_DATA_SECRET,
+        p_pc_codigo: pc,
+        p_telefono: tel, p_usuario: usr||null });
+  if(error) throw new Error(error.message||'');
+  if(!data || data.ok===false) throw new Error((data&&data.error)||'sin datos');
+  return data;
+}
+window.nodoAntecedentes = _altaAntecedentes;
 async function _altaPrevalRender(){
   const box=document.getElementById('altaPrevalBox'); if(!box) return;
   const tel=String((document.getElementById('vincTelInp')||{}).value||'').trim();
@@ -11780,16 +12232,8 @@ async function _altaPrevalRender(){
   box.__ultima=marca;
   box.innerHTML='<div class="small" style="color:#8b949e">Chequeando antecedentes…</div>';
   try{
-    const pc=(typeof pcOperativa!=='undefined'?pcOperativa:'')||window.pcOperativa||'';
-    const { data, error } = typeof window.nodoPrevalidarConsultar==='function'
-      ? await window.nodoPrevalidarConsultar(tel, usr||null, pc)
-      : await supabaseClient.rpc('panel_prevalidar_usuario',{
-          p_secret: window.PANEL_DATA_SECRET,
-          p_pc_codigo: pc,
-          p_telefono: tel, p_usuario: usr||null });
+    const data = await _altaAntecedentes(tel, usr);
     if(box.__ultima!==marca) return;           // el operador siguió escribiendo
-    if(error) throw new Error(error.message||'');
-    if(data && data.ok===false) throw new Error(data.error||'');
     const v=String(data.veredicto||'').toUpperCase();
     if(v==='LIBRE'){
       box.innerHTML='<div style="border-left:3px solid #12b76a;padding:3px 0 3px 10px">'
@@ -11797,20 +12241,41 @@ async function _altaPrevalRender(){
         +'<div class="small" style="color:#8b949e">Ese teléfono no figura. Podés validar tranquilo.</div></div>';
       return;
     }
-    const col = v==='YA_EXISTE' ? '#f5c518' : '#f04438';
-    const tit = v==='YA_EXISTE' ? 'ESE TELÉFONO YA TIENE CUENTA' : 'REVISAR ANTES DE VALIDAR';
+    // Este cartel VALIDA una cuenta, no la crea. Los motivos del servidor están escritos para antes de
+    // crear: "ya existe, no lo crees", "ese teléfono ya tiene N usuarios, validá el que tiene", "ya
+    // cobró el bono, uno nuevo volvería a cobrarlo". Con el usuario escrito siendo el de ese teléfono
+    // eso es justo lo que se está haciendo, y salía en ALTO debajo de un COINCIDEN verde (Juan, 21/12).
+    // "Ya existe" no aplica nunca acá (para validar, la cuenta tiene que existir). Las cuentas marcadas
+    // DUPLICADO ya se resolvieron: no se cuentan, igual que en el cotejo de arriba.
+    const _txt = m => String(m.detalle||m.texto||m.motivo||'');
+    const uN = _altaNormU(usr);
+    const cuentas = data.cuentas||[];
+    const vivas = cuentas.filter(c=>String(c.estado||'').toUpperCase()!=='DUPLICADO');
+    const esSuya = !!uN && vivas.some(c=>_altaNormU(c.usuario)===uN);
+    const motivos = (data.motivos||[]).filter(m=>!/ya existe/i.test(_txt(m))).map(m=>{
+      const t=_txt(m);
+      if(/ya tiene \d+ usuario/i.test(t)){
+        if(esSuya || !vivas.length) return null;
+        return Object.assign({}, m, { detalle:'Ese teléfono ya tiene '+vivas.length+' usuario(s) en esta oficina. Validá el que tiene en vez de crear otro.' });
+      }
+      if(/bono/i.test(t) && esSuya) return null;
+      return m;
+    }).filter(Boolean);
+    if(!motivos.length){ box.innerHTML=''; return; }
+    const col = (v==='YA_EXISTE' && !esSuya) ? '#f5c518' : '#f04438';
+    const tit = (v==='YA_EXISTE' && !esSuya) ? 'ESE TELÉFONO YA TIENE CUENTA' : 'REVISAR ANTES DE VALIDAR';
     box.innerHTML =
       `<div style="border:1px solid ${col}55;background:${col}12;border-radius:7px;padding:9px 11px">
          <b style="color:${col};font-size:12.5px">⚠ ${tit}</b>`
-      + (data.motivos||[]).map(m=>{
+      + motivos.map(m=>{
           const n=String(m.nivel||m.gravedad||'').toUpperCase();
           const c=n==='ALTO'?'#f04438':(n==='MEDIO'?'#f5c518':'#8b949e');
           return `<div class="small" style="color:#c9d1d9;margin-top:4px">
                     <b style="color:${c}">${escapeHtml(n||'INFO')}</b> · ${escapeHtml(m.detalle||m.texto||m.motivo||'')}</div>`;
         }).join('')
-      + ((data.cuentas||[]).length
+      + (vivas.length
           ? '<div class="small" style="color:#8b949e;margin-top:5px">Cuentas: '
-            + (data.cuentas||[]).map(x=>'<b style="color:#e6edf3">'+escapeHtml(x.usuario||x)+'</b>').join(' · ')+'</div>'
+            + vivas.map(x=>'<b style="color:#e6edf3">'+escapeHtml(x.usuario||x)+'</b>').join(' · ')+'</div>'
           : '')
       + '<div class="small" style="color:#5a6474;margin-top:5px">Esto informa, no traba: si igual corresponde, validá.</div></div>';
   }catch(e){
@@ -12430,7 +12895,7 @@ async function _resolverAliasParaCasino(usuario){
 //   · ⛔ Cancelar NO se encola: es el freno de emergencia, tiene que pasar por encima.
 // Estado visible en consola: window._drexCola  → {activo, pendientes}
 // ══════════════════════════════════════════════════════════════════════════
-window._drexCola = { activo:null, pendientes:0 };
+window._drexCola = { activo:null, pendientes:0, reales:0 };   // reales: las que pidió alguien (sin las lecturas de fondo)
 let _drexColaP = Promise.resolve();
 const _DREX_TAREA_MAX_MS = 120000;
 // El puente del portal (V15.4) vive en OTRO bloque <script>: se expone para que pueda encolar.
@@ -12546,29 +13011,68 @@ window._drexSesionRepuesta = function(){
     toast('🔓 Sesión repuesta'+(c.length?(' · quedó sin hacer: '+c.join(', ')+' — reintentalo'):' · ya podés seguir'), c.length?'yellow':'green');
   }catch(_e){}
 };
+// ── Las lecturas de fondo no le ganan a una operación (Juan, 26/12) ─────────────────────────
+// "La idea de la cola es poder aceptar varias rápidamente y que se vayan cargando en cola". Leer las fichas del
+// agente o sus movimientos obliga a irse a otra pantalla y volver (AdminOnline, BET300): varios segundos. Corría
+// cada 60 s y después de cada carga, y la carga que entraba en ese rato la esperaba. Una lectura con opts.cede:
+//   · se corta apenas entra una operación (soltarLectura: la página deja de esperar y vuelve);
+//   · no arranca con una en curso, tampoco entre "buscar al jugador" y "cargarle" (H-7);
+//   · contesta DREX_CEDIDA, que no es una falla: se lee después.
+const DREX_CEDIDA = { ok:false, ocupado:true, motivo:'CEDIDA', message:'Hay una operación en curso: se lee después.' };
+window._agentesUsadoEn = window._agentesUsadoEn || 0;   // cuándo terminó la última operación de verdad
+function _agentesOperando(){
+  try{
+    return !!(window._drexGlobalBusy || window._v154pParcialBusy
+      || (typeof _watchdog !== 'undefined' && _watchdog && _watchdog.busy > 0)
+      || Number(window._drexCola && window._drexCola.reales) > 0);
+  }catch(_e){ return true; }        // ante la duda, hay alguien operando
+}
+// ¿Agentes está quieto hace al menos tanto? Las lecturas de fondo sólo arrancan así.
+function nodoAgentesEnCalma(ms){
+  if(_agentesOperando()) return false;
+  const st = window._drexCola;
+  if(st && (st.activo || st.pendientes > 0)) return false;
+  if(typeof window.nodoCargasEnCola === 'function' && window.nodoCargasEnCola() > 0) return false;
+  return Date.now() - (window._agentesUsadoEn || 0) >= (Number(ms) || 0);
+}
+window.nodoAgentesEnCalma = nodoAgentesEnCalma;
+function _drexSoltarFondo(){
+  const a = window._drexCola.activo;
+  if(!a || !a.cede || a.soltada) return;
+  a.soltada = true;
+  try{ Promise.resolve(window.ctrlElectron.drexAutomation('soltarLectura')).catch(function(){}); }catch(_e){}
+}
 function _drexEncolar(nombre, fn, opts){
   const st = window._drexCola;
   const silencioso = !!(opts && opts.silencioso);
+  const cede = !!(opts && opts.cede);
   // FEEDBACK: si entra detrás de otra cosa, avisamos que está EN COLA (no trabado). Sin esto el
   // operador aprieta, no pasa nada visible y parece que la app se colgó.
-  if(!silencioso && st.activo){
+  if(!silencioso && st.activo && st.activo.cede) _drexSoltarFondo();
+  else if(!silencioso && st.activo){
     const enCurso = _DREX_NOMBRE[st.activo.nombre] || st.activo.nombre;
     const mio = _DREX_NOMBRE[nombre] || nombre;
     try{ toast('⏳ "'+mio+'" queda en cola · terminando "'+enCurso+'"'+(st.pendientes>1?(' · '+st.pendientes+' esperando'):''), 'blue'); }catch(_e){}
   }
   st.pendientes++;
+  if(!silencioso) st.reales = (Number(st.reales) || 0) + 1;
   const correr = function(){
+    if(cede && _agentesOperando()){
+      if(st.pendientes > 0) st.pendientes--;
+      return Object.assign({}, DREX_CEDIDA);
+    }
     // Si la sesión se cayó mientras esta tarea esperaba, se descarta sin tocar el agente. Antes se
     // ejecutaba igual y se comía sus 120s de timeout, una atrás de otra.
     // Los chequeos de sesión y el login NUNCA se cancelan: son justamente los que la reponen. Si se
     // cancelaran, el cortacircuitos no se podría apagar nunca — quedaba trabado para siempre.
     if(window._drexSinSesion && nombre!=='estadoPagina' && nombre!=='iniciarSesion'){
       if(st.pendientes > 0) st.pendientes--;
+      if(!silencioso && st.reales > 0) st.reales--;
       try{ (window._drexCanceladas||[]).push(_DREX_NOMBRE[nombre] || nombre); }catch(_e){}
       try{ if(window._cnFalla) window._cnFalla(nombre, 'no se ejecutó: la sesión ya estaba caída', { capa:'panel' }); }catch(_e){}
       return Promise.reject(new Error('Sesión de Agentes caída — "'+(_DREX_NOMBRE[nombre]||nombre)+'" no se ejecutó. Se abrió el login: entrá y reintentá.'));
     }
-    st.activo = { nombre:nombre, desde:Date.now() };
+    st.activo = { nombre:nombre, desde:Date.now(), cede:cede };
     const t0 = Date.now();
     let _to = null;
     return Promise.race([
@@ -12584,9 +13088,11 @@ function _drexEncolar(nombre, fn, opts){
       if(ms > 8000) console.warn('[cola] '+nombre+' tardó '+ms+'ms · pendientes: '+(st.pendientes-1));
       st.activo = null;
       if(st.pendientes > 0) st.pendientes--;
-      // Avisar que la cola sigue con lo que quedó (así el operador ve que retoma solo).
-      if(!silencioso && st.pendientes > 0){
-        try{ toast('▶ Sigo con lo que quedó · '+st.pendientes+' en cola', 'blue'); }catch(_e){}
+      if(!silencioso){
+        if(st.reales > 0) st.reales--;
+        if(nombre !== 'estadoPagina') window._agentesUsadoEn = Date.now();
+        // Avisar que la cola sigue con lo que quedó (así el operador ve que retoma solo).
+        if(st.reales > 0){ try{ toast('▶ Sigo con lo que quedó · '+st.reales+' en cola', 'blue'); }catch(_e){} }
       }
     });
   };
@@ -12623,6 +13129,7 @@ async function callDrex(method, ...args){
     } else {
       _r = await window.ctrlElectron.drexAutomation(method, ...args);
     }
+    if(_r && _r.motivo === 'CEDIDA'){ _wHealth?.record('EFFECT','OK','WORKER_DREX_OK'); return _r; }   // la cortó una operación: no falló
     }catch(_cnE){
       _wHealth?.reply(_cnE);
       // Estado del sistema: cuál operación falló (cargar, retirar, crear…), no "tareas de fondo".
@@ -12670,7 +13177,7 @@ async function callDrex(method, ...args){
       else if(_r && _r.ok === true && method === 'iniciarSesion') window._drexSesionRepuesta();
     }catch(_e){}
     return _r;
-  });
+  }, method === 'obtenerSaldoAgente' ? { silencioso:true, cede:true } : null);
 }
 
 // Auto-registra o reconoce un usuario después de una operación exitosa.
@@ -12812,6 +13319,7 @@ async function _ejecutarLoginDrex() {
 async function ensureDrexSession() {
   await window.ctrlElectron.openAgentWindow();
   var estado = await callDrex("estadoPagina");
+  window._drexPaginaError = !!estado.pageError;   // la búsqueda la recarga; mientras tanto no se dice "lista"
   if(!estado.needsLogin) return true;
   toast("Se requiere iniciar sesión en el backoffice.", "yellow");
   return await _mostrarModalLoginDrex();
@@ -13135,7 +13643,23 @@ try{ setInterval(_sondaSesionTick, SONDA_CADA_MS); }catch(_e){}
 // Si no tiene conversación abierta se le abre una, también para los avisos automáticos. Antes se
 // frenaba para no llenar la bandeja y el aviso se perdía. Juan, 2/11: "no veo necesario trabar
 // una característica"; la bandeja ya tiene chats sin contestar que nadie cierra.
+// El mismo aviso al mismo jugador sale una vez cada 10 minutos. Cerrar como "ya cargada" once pedidos repetidos del
+// mismo jugador le mandaba once veces "Tu carga ya está acreditada" en media hora (P2, 11/12): un chat no repite.
+const _AVISO_REPETIDO_MS = 10 * 60 * 1000;
+const _avisosRecientes = new Map();
+function _claveAviso(usuario, texto){ return String(usuario || '').trim().toLowerCase() + '|' + String(texto || '').trim(); }
+// Si no salió, se olvida: el reintento del operador tiene que poder mandarlo.
 async function avisarJugadorEnChat(usuario, texto, opts){
+  const ahora = Date.now(), clave = _claveAviso(usuario, texto);
+  for(const [k, t] of _avisosRecientes) if(ahora - t > _AVISO_REPETIDO_MS) _avisosRecientes.delete(k);
+  if(_avisosRecientes.has(clave)) return { ok:true, repetido:true };
+  _avisosRecientes.set(clave, ahora);
+  let r = null;
+  try{ r = await _avisarJugadorEnChat(usuario, texto, opts); }
+  finally{ if(!(r && r.ok)) _avisosRecientes.delete(clave); }
+  return r;
+}
+async function _avisarJugadorEnChat(usuario, texto, opts){
   const crear = true;
   try{
     if(crear && typeof window.nodoIniciarChat === 'function'){
@@ -13161,6 +13685,8 @@ async function _avisarClaveAlJugador(usuario, texto){
   return avisarJugadorEnChat(usuario, texto, { crearSiNoHay:true });
 }
 window._avisarClaveAlJugador = _avisarClaveAlJugador;
+// Sin asteriscos: en el Portal se veían y el jugador no sabía si eran parte de la clave (18/11).
+function _textoClaveNueva(claveFinal){ return `✅ Listo, cambiamos tu clave.\n🔑 Nueva clave: ${claveFinal}\nEntrá al casino con tu usuario y esta clave.`; }
 
 // Diecinueve lugares del panel le avisan algo al jugador llamando acá, y TODOS escribían
 // directamente en chat_sesiones / chat_mensajes — la generación de chat que el portal ya no lee.
@@ -13343,9 +13869,7 @@ async function ejecutarAutoClave(id){
 
   // La que quedó de verdad en el sistema de juego (la devuelve el agente), no sólo la que se pidió.
   const claveFinal = (r && r.password) || claveNueva;
-  await _avisarClaveAlJugador(usuario,
-    // Sin asteriscos: en el Portal se veían y el jugador no sabía si eran parte de la clave (18/11).
-    `✅ Listo, cambiamos tu clave.\n🔑 Nueva clave: ${claveFinal}\nEntrá al casino con tu usuario y esta clave.`);
+  await _avisarClaveAlJugador(usuario, _textoClaveNueva(claveFinal));
 
   toast(`Clave cambiada · ${usuario} → ${claveFinal}`, "green");
   await window.ctrlElectron.navigateAgent();
@@ -13533,8 +14057,21 @@ async function resetClaveRapido(usuario, claveNueva="1a2b3c4d"){
   }catch(_e){}
 
   toast(`Clave reseteada a "${claveNueva}"`, "green");
-  await window.ctrlElectron.navigateAgent();
+  try{ await window.ctrlElectron.navigateAgent(); }catch(_e){}
+  return claveNueva;
 }
+// La cambia en Agentes y se la manda por el chat, con el mismo mensaje que cuando la pide él. Antes, si la cambiaba el
+// operador, el jugador no se enteraba (Juan, 29/12: "le enviamos la clave y no hay algo para cambiarla").
+async function _cambiarClaveYAvisar(usuario, clave){
+  const quedo = await resetClaveRapido(usuario, clave);
+  if(!quedo) return false;
+  let r = null;
+  try{ r = await _avisarClaveAlJugador(usuario, _textoClaveNueva(quedo)); }catch(_e){}
+  if(r && r.ok) toast("Clave cambiada. Ya se la mandamos a "+usuario+" por el chat.","green");
+  else toast("Clave cambiada. No se la pudimos mandar por el chat: copiá los datos y pasáselos.","orange");
+  return true;
+}
+window._cambiarClaveYAvisar = _cambiarClaveYAvisar;
 
 // Cambiar la clave desde la ficha del jugador, preguntando cuál poner. Va por
 // resetClaveRapido porque ese busca al usuario en el agente antes de cambiarla.
@@ -13542,16 +14079,16 @@ window.cambiarClaveJugador = function(usuario){
   const u = String(usuario||"").trim();
   if(!u){ toast("Sin usuario.","red"); return; }
   abrirModal('🔑 Cambiar la clave de '+escapeHtml(u),
-    '<div style="color:#c0cad8;font-size:12px;margin-bottom:10px">Se la cambiamos en el agente y queda anotada, '
-    + 'así después se la podés pasar desde «Datos de ingreso».</div>'
+    '<div style="color:#c0cad8;font-size:13px;line-height:1.5;margin-bottom:10px">Se cambia en Agentes y se la mandamos a <b>'+escapeHtml(u)+'</b> por el chat de su portal. '
+    + 'Al terminar te quedan los datos para copiar, por si se los pasás por otro lado.</div>'
     + '<label>Clave nueva</label>'
     + '<input id="claveNuevaJug" type="text" autocomplete="off" value="1a2b3c4d">',
     async function(){
       const c = String((document.getElementById("claveNuevaJug")||{}).value||"").trim();
       if(c.length < 8){ toast("La clave tiene que tener al menos 8 letras o números (el sistema de juego no acepta menos).","red"); return; }
       cerrarModal();
-      await resetClaveRapido(u, c);
-      try{ pjDatosIngreso(u); }catch(_e){}   // volver a la ficha, ya con la clave
+      if(!await _cambiarClaveYAvisar(u, c)) return;
+      try{ pjDatosIngreso(u); }catch(_e){}   // los datos para copiar, ya con la clave nueva
     }, 'Cambiar clave');
 };
 
@@ -14296,6 +14833,7 @@ async function _chuniorConfirmarPuesto(value, text){
 
     // Celulares de la oficina: el botón del menú aparece sólo si la oficina está prendida. No se espera.
     try{ if(typeof nodoCelularesRevisar==="function") nodoCelularesRevisar(pcCodigoNuevo); }catch(_e){}
+    try{ if(typeof nodoNexoRevisar==="function") nodoNexoRevisar(pcCodigoNuevo); }catch(_e){}
 
     // En el primer ingreso, historial, titulares bloqueados y billeteras de Chunior los trae el
     // arranque por etapas, de a uno y después de dibujar el Inicio (login-y-realtime.js). Antes
@@ -14584,7 +15122,16 @@ window.cotejoSnapshot = async function(){
   const iniMs = _cotejoInicioTurnoMs(ts);
   // Billetera ERROR: billetera REAL de Chunior donde se DECLARAN las faltas ("enviar a error" =
   // transferencia contable hacia ella). No tiene banco → NO se declara en la ciega.
-  const bilError=(billeteras||[]).find(function(b){ return b.CHUNIOR_UID && /error/i.test(String(b.NOMBRE_VISIBLE||'')); })||null;
+  let bilError=(billeteras||[]).find(function(b){ return b.CHUNIOR_UID && /error/i.test(String(b.NOMBRE_VISIBLE||'')); })||null;
+  // Si la billetera ERROR no está en NODO (EYF: "F Error" sólo existe en Chunior, no mueve fichas), se busca
+  // entre las cuentas de "Movimiento entre billeteras" de Chunior, que es donde se declara la falta.
+  if(!bilError && typeof leerCuentasInternasChunior === 'function'){
+    try{
+      const rc = await leerCuentasInternasChunior();
+      const ce = rc && rc.ok ? rc.cuentas.find(function(c){ return /error/i.test(String(c.nombre||'')); }) : null;
+      if(ce) bilError = { ID_BILLETERA:'chunior-'+ce.uid, CHUNIOR_UID:ce.uid, NOMBRE_VISIBLE:ce.nombre, SALDO:0 };
+    }catch(_e){}
+  }
   const saldos = (billeteras||[]).filter(function(b){
     return b.CHUNIOR_UID && (!bilError || String(b.ID_BILLETERA)!==String(bilError.ID_BILLETERA));
   }).map(function(b){
@@ -15816,6 +16363,40 @@ async function _cambiarBilleteraChunior(movId, nuevoChuniorUid){
 
 // Transferir fichas de una billetera a otra en Chunior (form /movimientointerno/add/).
 // Devuelve {ok, error?}.
+// Las cuentas que Chunior deja elegir en "Movimiento entre billeteras", tal cual las tiene Chunior.
+// Juan, 16/12: la ventana de transferir sólo ofrecía las billeteras de NODO, que salen de la pantalla de
+// fichas, y ahí no están las cuentas que no mueven fichas (en EYF "F Error" y "OFI F"): los operadores no
+// podían mandar a ERROR desde NODO y lo hacían a mano en Chunior. Se lee el mismo formulario donde se
+// transfiere, así lo que se puede elegir es exactamente lo que Chunior acepta. 5 minutos de memoria.
+async function leerCuentasInternasChunior(opts){
+  opts = opts || {};
+  const mem = window._nodoCuentasInternas;
+  if(!opts.forzar && mem && mem.lista && mem.lista.length && Date.now() - mem.ms < 5 * 60000) return { ok:true, cuentas:mem.lista, deMemoria:true };
+  if(!window.chunior) return { ok:false, error:'Ventana de Chunior no disponible' };
+  try{
+    const cur = await window.chunior.getUrl().catch(function(){ return ''; });
+    if(String(cur||'').indexOf('/movimientointerno/add') < 0) await window.chunior.navigate(CHUNIOR_BASE + '/transacciones/movimientointerno/add/');
+  }catch(e){ return { ok:false, error:'No se pudo abrir Chunior' }; }
+  const t0 = Date.now();
+  while(Date.now() - t0 < 10000){
+    const r = await window.chunior.exec(
+      '(function(){var vistos={},out=[];' +
+      '["id_cuenta_origen","id_cuenta_destino"].forEach(function(id){var s=document.getElementById(id); if(!s) return;' +
+      ' Array.prototype.forEach.call(s.options,function(o){ if(!o.value||vistos[o.value]) return; vistos[o.value]=1;' +
+      '  var t=(o.textContent||o.text||"").trim(); var m=t.match(/^(\\d+)\\s*-\\s*(.+)$/);' +
+      '  out.push({uid:String(o.value), nombre:(m?m[2].trim():t)}); }); });' +
+      'return out;})()'
+    ).catch(function(){ return null; });
+    if(Array.isArray(r) && r.length){
+      window._nodoCuentasInternas = { ms:Date.now(), lista:r };
+      return { ok:true, cuentas:r };
+    }
+    await new Promise(function(ok){ setTimeout(ok, 300); });
+  }
+  return { ok:false, error:'No apareció la lista de billeteras de Chunior' };
+}
+window.leerCuentasInternasChunior = leerCuentasInternasChunior;
+
 async function _transferirEntreBilleterasChunior(origenUid, destinoUid, monto, notas){
   if(!window.chunior) return { ok:false, error:'Ventana de Chunior no disponible' };
   const url = CHUNIOR_BASE + '/transacciones/movimientointerno/add/';
@@ -16956,8 +17537,13 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
   }
   async function _leerAgentes(desdeMs, maxPaginas){
     var args = { desdeMs: desdeMs, maxPaginas: maxPaginas || TOPE_PAGINAS };
-    var llamar = _conSalud(args, function(){ return window.ctrlElectron.drexAutomation("leerMovimientosCredito", args); });
-    if(typeof window._drexEncolar === "function") return window._drexEncolar("leerMovimientosCredito", llamar, { silencioso: true });
+    var llamar = _conSalud(args, async function(){
+      var r = await window.ctrlElectron.drexAutomation("leerMovimientosCredito", args);
+      // La misma pantalla trae el saldo del agente: se aprovecha sin abrir otra.
+      if(r && r.ok && r.balance && r.balance.raw && typeof window._reportarFichasAgente === "function"){ try{ void window._reportarFichasAgente(r, "cotejo"); }catch(_e){} }
+      return r;
+    });
+    if(typeof window._drexEncolar === "function") return window._drexEncolar("leerMovimientosCredito", llamar, { silencioso: true, cede: true });
     return llamar();
   }
   // Todas las filas de NODO del período, de la más nueva a la más vieja. Antes: de la más vieja, con tope de 400:
@@ -16990,7 +17576,8 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
     var args = { alias: h.usuario, filtrarAlias: true, desdeMs: _ms(h) - DUDA_MS, maxPaginas: 3 };
     var llamar = _conSalud(args, function(){ return window.ctrlElectron.drexAutomation("leerMovimientosCredito", args); });
     var r = (typeof window._drexEncolar === "function")
-      ? await window._drexEncolar("leerMovimientosCredito", llamar, { silencioso: true }) : await llamar();
+      ? await window._drexEncolar("leerMovimientosCredito", llamar, { silencioso: true, cede: true }) : await llamar();
+    if(r && r.motivo === "CEDIDA") return "CEDIDA";   // la cortó una operación: no es una duda, se mira en la próxima vuelta
     if(!r || !r.ok || r.filtradoPorAlias !== true) return null;
     var tipo = _tipoFila(h), t = _ms(h);
     // Está: se devuelve el movimiento (el más cercano en hora) para engancharlo con la carga.
@@ -17154,6 +17741,7 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
         var k = m.fecha + "|" + _norm(m.alias) + "|" + m.cantidad + "|" + (m.tipo || "");
         if(vistosMov[k]) return false; vistosMov[k] = true; return true;
       });
+      resumen.sinCargas = lectura.motivo === "SIN_CARGAS";
       resumen.leidas = movs.length; resumen.paginas = lectura.paginas || 0;
       var masViejo = movs.reduce(function(a, m){ return Math.min(a, m.ms); }, Infinity);
       var masNuevo = movs.reduce(function(a, m){ return Math.max(a, m.ms); }, -Infinity);
@@ -17238,6 +17826,7 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
         if(_ocupado()) break;
         var cand = aConfirmar[k], conf = null;
         try{ conf = await _confirmarSinAgentes(cand, usadosAg); }catch(_e){ conf = null; }
+        if(conf === "CEDIDA") break;
         if(conf && conf.mov){
           try{ if(await _anotarNotas(cand, _etiqueta(conf.mov))) resumen.enganchadas = (resumen.enganchadas || 0) + 1; }catch(_e){}
           _guardarPendientes(_pendientes().filter(function(id){ return id !== cand.id; }));
@@ -17438,6 +18027,12 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
       try{ await pintarAvisos(); }catch(_e){}
       if(FONDO.corriendo){ _toast("Ya se está revisando con Agentes y Chunior: el resultado aparece en un momento.", "blue"); return; }
       if(_ocupado()){ _toast("El cotejo con Agentes queda para cuando termine la operación en curso.", "blue"); return; }
+      var faltaTurno = window.nodoFaltaCambioTurno();
+      if(faltaTurno){
+        _despuesDelCambioDeTurno(faltaTurno);
+        _toast("Es el cambio de turno y Chunior cierra la sesión: el cotejo arranca solo a las " + _horaCorta(Date.now() + faltaTurno + 15000) + ".", "blue");
+        return;
+      }
       _toast("Cotejando el historial con Agentes y Chunior…", "blue");
       var todo = await revisionesFondo({ forzar: true, motivo: "recargar" });
       var r = todo && todo.cotejo;
@@ -17446,7 +18041,8 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
         return;
       }
       var z = r.resumen;
-      if(!z.enlazadas && !z.subidas && !z.fuera && !z.sinAgentes && !z.dudas) _toast("✔ Historial al día con Agentes (" + z.leidas + " movimientos revisados).", "green");
+      if(z.sinCargas) _toast("No hay cargas registradas en Agentes.", "blue");
+      else if(!z.enlazadas && !z.subidas && !z.fuera && !z.sinAgentes && !z.dudas) _toast("✔ Historial al día con Agentes (" + z.leidas + " movimientos revisados).", "green");
       else{
         var partes = [];
         if(z.enlazadas) partes.push(z.enlazadas + " enlazada(s)");
@@ -17466,6 +18062,28 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
   // preload NODO se siente trabado, y no tiene que pasar en medio de lo que está haciendo.
   var FONDO = { corriendo: false, ultCotejo: 0, ultChunior: 0 };
   var CHUNIOR_CADA_MS = 30 * 60000;
+  // Cambio de turno (Juan, 16/12): a las 06, 14 y 22 en punto Chunior cierra la sesión. Si en ese momento la
+  // pasada abre un historial de Chunior, entra con los datos, recarga para ir a la lista y Chunior la vuelve a
+  // cerrar, una y otra vez hasta las 06:01. Desde un minuto antes hasta dos después NODO no abre Chunior por su
+  // cuenta: devuelve cuánto falta para salir de esa ventana (0 = se puede).
+  window.nodoFaltaCambioTurno = function(ahora){
+    var d = ahora ? new Date(ahora) : new Date();
+    var min = d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
+    var cortes = [6 * 60, 14 * 60, 22 * 60];
+    for(var i = 0; i < cortes.length; i++){
+      if(min >= cortes[i] - 1 && min < cortes[i] + 2) return Math.ceil((cortes[i] + 2 - min) * 60000);
+    }
+    return 0;
+  };
+  var _trasTurnoTimer = null;
+  function _despuesDelCambioDeTurno(falta){
+    if(_trasTurnoTimer) return;
+    _trasTurnoTimer = setTimeout(function(){
+      _trasTurnoTimer = null;
+      revisionesFondo({ forzar: true, motivo: "recargar" }).catch(function(){});
+    }, falta + 15000);
+  }
+  function _horaCorta(ms){ var d = new Date(ms); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
   try{
     if(typeof document !== "undefined" && document.addEventListener){
       var _marcar = function(){ window._nodoUltimaInteraccion = Date.now(); };
@@ -17479,6 +18097,11 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
     // En "sólo mirar" las revisiones de fondo no corren: escriben en NODO y anotan en Chunior.
     if(typeof window.nodoSoloMirar === "function" && window.nodoSoloMirar()) return { ok: false, motivo: "sólo mirar" };
     if(FONDO.corriendo) return { ok: false, motivo: "ya se está revisando" };
+    var faltaTurno = window.nodoFaltaCambioTurno();
+    if(faltaTurno){
+      if(opts.forzar) _despuesDelCambioDeTurno(faltaTurno);
+      return { ok: false, motivo: "cambio de turno", falta: faltaTurno };
+    }
     if(_ocupado()) return { ok: false, motivo: "hay una operación en curso" };
     if(!opts.forzar && _operadorTrabajando()) return { ok: false, motivo: "el operador está trabajando" };
     var ahora = Date.now();
@@ -17677,8 +18300,11 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
     return !m.length || m.indexOf("model-" + ruta) >= 0;
   }
   function _firmaLista(r){ return r ? r.pagina + "|" + r.filas.map(function(x){ return x.id || ""; }).join(",") : ""; }
+  function _enCambioDeTurno(){ return typeof window.nodoFaltaCambioTurno === "function" && window.nodoFaltaCambioTurno() > 0; }
   async function _abrirYLeer(url, ruta, paginaEsperada){
     for(var intento = 0; intento < 2; intento++){
+      // A las 06, 14 y 22 en punto Chunior cierra la sesión: abrir una lista en ese minuto la vuelve a cerrar.
+      if(_enCambioDeTurno()) return null;
       await window.chunior.navigate(url);
       var t0 = Date.now(), previa = null;
       while(Date.now() - t0 < 12000){
@@ -17829,6 +18455,7 @@ window._retiroSaldoCheck = window._retiroSaldoCheck || {};
     if(!window.chunior || typeof supabaseClient === "undefined" || !_pc()) return { ok: false, motivo: "sin Chunior" };
     if(window.nodoArranqueHabilitado && !window.nodoArranqueHabilitado("historial")) return { ok: false, motivo: "NODO todavía está arrancando" };
     if(_ocupado()) return { ok: false, motivo: "hay una operación en curso" };
+    if(_enCambioDeTurno()) return { ok: false, motivo: "cambio de turno" };
     CORRIENDO = true;
     var empezo = Date.now(), desde = _desde(opts), resumen = { tablas: {}, creadas: 0, enlazadas: 0, dudas: 0, fallas: [] }, todoOk = true;
     try{
@@ -17911,7 +18538,7 @@ window.liberarLockAgentes = function(){
   try{ window._operacionManualEnCurso = false; }catch(_e){}
   try{ window._cotejoDeclarando = false; }catch(_e){}
   try{ window._drexSinSesion = false; }catch(_e){}                     // el cortacircuitos de sesión
-  try{ if(window._drexCola){ window._drexCola.activo = null; window._drexCola.pendientes = 0; } }catch(_e){}
+  try{ if(window._drexCola){ window._drexCola.activo = null; window._drexCola.pendientes = 0; window._drexCola.reales = 0; } }catch(_e){}
   try{ document.body.classList.remove('op-portal-en-curso'); delete document.body.dataset.opSolicitud; }catch(_e){}
   try{ if(typeof _wdUnlock==='function'){ let g=0; while(typeof _watchdog!=='undefined' && _watchdog && _watchdog.busy>0 && g++<20) _wdUnlock(); } }catch(_e){}
   try{ _agentesBadgePintar(); }catch(_e){}
@@ -17934,6 +18561,7 @@ async function verificarSaldoRetiroOcioso(){
   try{
     try{ if(localStorage.getItem('nodo_saldo_ocioso_off')==='1') return; }catch(_e){}
     if(window._drexGlobalBusy) return; // candado maestro: cualquier operación lo toma
+    if(typeof window.nodoCargasEnCola === 'function' && window.nodoCargasEnCola() > 0) return;   // primero las cargas que ya se aceptaron
     if(typeof _loteEnCurso!=='undefined' && _loteEnCurso) return;
     if(typeof _operacionManualEnCurso!=='undefined' && _operacionManualEnCurso) return;
     if(typeof _watchdog!=='undefined' && _watchdog && _watchdog.busy>0) return;
@@ -18017,10 +18645,11 @@ async function verificarSaldoRetiroOcioso(){
           if(confirmado){
             const sid = objetivo.ID || objetivo.SOLICITUD_ID || objetivo.ID_SOLICITUD;
             const _saldoTxt = (raw2||money(saldo2)).trim();
+            const _motivo = (window.nodoMotivoFichas && window.nodoMotivoFichas(usuario, saldo2, monto)) || 'Las fichas de tu usuario no alcanzan para ese monto.';
             try{
               await window.actualizarSolicitudPortal(sid, 'RECHAZADA', {
                 etapa: 'AUTO_RECHAZO_SIN_SALDO',
-                motivo: 'Sin fichas para retirar (saldo '+_saldoTxt+', confirmado x2)'
+                motivo: _motivo   // lo lee el jugador; cómo se leyó queda en el historial, acá abajo
               });
               // Al historial. Antes esto sólo salía como toast: se veía tres segundos y se perdía,
               // y después no había forma de saber por qué se le habia rechazado el retiro a alguien.
@@ -18037,7 +18666,7 @@ async function verificarSaldoRetiroOcioso(){
                   + (objetivo.TITULAR?(' · titular declarado: '+objetivo.TITULAR):'')
                   + ' · se le avisó por el chat'
               }); }catch(_e){}
-              try{ await notificarUsuarioEnChat(usuario, '❌ No pudimos procesar tu retiro: no figurás con fichas disponibles para retirar. Si creés que es un error, escribinos por acá.'); }catch(_e){}
+              try{ await notificarUsuarioEnChat(usuario, window.nodoAvisoRechazo ? window.nodoAvisoRechazo('RETIRO', monto, _motivo) : '❌ '+_motivo); }catch(_e){}
               toast('❌ Retiro de '+usuario+' rechazado · SIN fichas (saldo '+_saldoTxt+', confirmado x2)', 'red');
             }catch(_e){}
           } else {
@@ -18100,8 +18729,10 @@ window.revisarFichasRetiro = function(opciones){
         window.NodoSalud?.record('RETIROS', 'CONNECTED', 'DEGRADED', { code:'AGENTE_OCUPADO' });
         return { error: 'El agente está ocupado con otra operación. Probá de nuevo en un momento.', ocupado: true, motivo: 'ocupado' };
       }
-      await new Promise(function(r){ setTimeout(r, 1500); });
+      window._nodoEsperaAgentes = Date.now();   // la cola de cargas le deja el lugar entre una y otra
+      await new Promise(function(r){ setTimeout(r, 300); });
     }
+    window._nodoEsperaAgentes = 0;
     _wdLock();
     try{
       const l = await leerFichasJugador(usuario);
@@ -18199,7 +18830,7 @@ async function _correrFichasLlegada(){
 async function leerFichasJugador(usuario){
   const salud = window.NodoSalud?.begin('RETIROS');
   let b;
-  try{ b = await callDrex('buscarUsuario', usuario, { skipBalance:false }); }
+  try{ b = await callDrex('buscarUsuario', usuario, { skipBalance:false, confirmarSaldo:true }); }
   catch(e){
     salud?.reply(e);
     return { motivo:'sin_respuesta', error:'El casino no contestó. Probá de nuevo.' };
@@ -18235,27 +18866,48 @@ window.leerFichasJugador = leerFichasJugador;
 // Trigger conservador cada 90s (gated por TODOS los guards + 5 min por usuario).
 try{ setInterval(function(){ try{ verificarSaldoRetiroOcioso(); }catch(_e){} }, 90000); }catch(_e){}
 
-function abrirModalTransferirBilleteras(){
+async function abrirModalTransferirBilleteras(){
   if(!window.chunior){ toast("Chunior no disponible", "red"); return; }
-  const bilsConUid = billeteras.filter(function(b){ return b.CHUNIOR_UID && normalizar(b.ACTIVA)==='SI' && normalizar(b.ESTADO||'ACTIVA') !== 'FUSIONADA'; });
-  if(!bilsConUid.length){
+  if(window._nodoAbriendoTransferir) return;
+  window._nodoAbriendoTransferir = true;
+  // Las cuentas salen del formulario de Chunior (todas, también ERROR aunque no esté arriba ni en el admin).
+  // Si Chunior no contesta, quedan las billeteras de NODO como antes.
+  let cuentas = [];
+  try{
+    toast('Leyendo las billeteras de Chunior…', 'blue');
+    const r = await leerCuentasInternasChunior();
+    if(r && r.ok) cuentas = r.cuentas;
+    else console.warn('[transferir] cuentas de Chunior:', r && r.error);
+  }catch(e){ console.warn('[transferir] cuentas de Chunior:', e && e.message); }
+  finally{ window._nodoAbriendoTransferir = false; }
+  const porUid = {};
+  (billeteras||[]).forEach(function(b){ if(b.CHUNIOR_UID && normalizar(b.ESTADO||'ACTIVA') !== 'FUSIONADA' && (!porUid[String(b.CHUNIOR_UID)] || normalizar(b.ACTIVA)==='SI')) porUid[String(b.CHUNIOR_UID)] = b; });
+  const saldoChu = window.__nodoChuniorWalletSaldoByUid || {};
+  if(!cuentas.length){
+    cuentas = Object.keys(porUid).filter(function(uid){ return normalizar(porUid[uid].ACTIVA)==='SI'; })
+      .map(function(uid){ return { uid:uid, nombre:porUid[uid].NOMBRE_VISIBLE || '—' }; });
+  }
+  if(!cuentas.length){
     abrirModal('🔀 Transferir entre billeteras',
-      '<div class="err-box">No hay billeteras con UID de Chunior. Sincronizá primero.</div>',
+      '<div class="err-box">No pude leer las billeteras de Chunior. Revisá que Chunior esté abierto y probá de nuevo.</div>',
       function(){ cerrarModal(); }, 'Entendido');
     return;
   }
+  const nombreDe = function(uid){ const c = cuentas.find(function(x){ return String(x.uid) === String(uid); }); return (c && c.nombre) || (porUid[uid] && porUid[uid].NOMBRE_VISIBLE) || ('Chunior ' + uid); };
 
   function buildOpts(){
-    return bilsConUid.map(function(b){
-      return '<option value="' + escapeHtml(String(b.ID_BILLETERA)) + '">' +
-             escapeHtml(b.NOMBRE_VISIBLE || '—') + ' · ' + money(b.SALDO || 0) +
+    return cuentas.map(function(c){
+      const b = porUid[String(c.uid)];
+      const saldo = b ? Number(b.SALDO || 0) : (Object.prototype.hasOwnProperty.call(saldoChu, String(c.uid)) ? Number(saldoChu[String(c.uid)]) : null);
+      return '<option value="' + escapeHtml(String(c.uid)) + '">' +
+             escapeHtml(c.nombre || '—') + (saldo !== null && Number.isFinite(saldo) ? ' · ' + money(saldo) : '') +
              '</option>';
     }).join('');
   }
 
   abrirModal(
     '🔀 Transferir entre billeteras',
-    '<div style="color:#c0cad8;font-size:13px;margin-bottom:10px">Mover fichas de una billetera a otra (útil para corregir cargas que quedaron en la billetera ERROR).</div>' +
+    '<div style="color:#c0cad8;font-size:13px;margin-bottom:10px">Mover fichas de una billetera a otra (útil para corregir cargas que quedaron en la billetera ERROR). Están todas las billeteras de Chunior.</div>' +
     '<label style="color:#c0cad8;font-size:12px;font-weight:700">BILLETERA ORIGEN (sale plata)</label>' +
     '<select id="transferOrigen"><option value="">— Elegí origen —</option>' + buildOpts() + '</select>' +
     '<label style="color:#c0cad8;font-size:12px;font-weight:700">BILLETERA DESTINO (entra plata)</label>' +
@@ -18283,11 +18935,9 @@ function abrirModalTransferirBilleteras(){
         if(resEl) resEl.innerHTML = '<span style="color:var(--red);font-size:12px">Monto inválido.</span>'; return;
       }
 
-      const bilOrigen  = billeteras.find(function(b){ return String(b.ID_BILLETERA) === String(origenId); });
-      const bilDestino = billeteras.find(function(b){ return String(b.ID_BILLETERA) === String(destinoId); });
-      if(!bilOrigen?.CHUNIOR_UID || !bilDestino?.CHUNIOR_UID){
-        if(resEl) resEl.innerHTML = '<span style="color:var(--red);font-size:12px">Alguna billetera no tiene UID de Chunior.</span>'; return;
-      }
+      // El valor elegido es el N° de la cuenta en Chunior. La billetera de NODO, si la hay, es para el asiento.
+      const bilOrigen  = Object.assign({ CHUNIOR_UID:String(origenId) }, porUid[String(origenId)] || {}, { NOMBRE_VISIBLE:nombreDe(origenId) });
+      const bilDestino = Object.assign({ CHUNIOR_UID:String(destinoId) }, porUid[String(destinoId)] || {}, { NOMBRE_VISIBLE:nombreDe(destinoId) });
 
       if(btn){ btn.disabled = true; btn.textContent = "Transfiriendo..."; }
       if(resEl) resEl.innerHTML = '<span class="small">Aplicando en Chunior...</span>';
@@ -18857,46 +19507,164 @@ if(window.ctrlElectron){
   }, 10000);
 }
 // ── CELULARES DE LA OFICINA ────────────────────────────────────────────────────────────────
-// "📱 Celulares" en el menú abre, en una ventana aparte, los celulares conectados a la PC del encargado
-// (NODO Celulares). Aparece sólo si la oficina está prendida en Supabase (celulares_oficinas); si no, o si
-// la consulta falla, el botón queda oculto y NODO sigue como siempre. El enlace con su clave lo maneja
-// main (main/celulares.js): acá sólo se sabe si mostrar el botón. Ver docs/CELULARES.md.
-
+// Los teléfonos están en la PC encargada. NODO guarda y abre el enlace directo de su oficina: el de siempre (el
+// "Teléfonos" de la encargada, que termina en :8000; Juan, 26/12) o el de NODO Celulares. Los dos con sus Estados.
 let _celularesPc = '';
+
+const _CELULARES_PEGAR = 'Pegá el enlace de los celulares de esta oficina. Sirve el de siempre (el que termina en :8000) y el de NODO Celulares.';
+function _celularesMotivoEnlace(motivo){
+  return motivo === 'enlace-invalido' ? 'Ese enlace no es válido: tiene que empezar con http:// o https://.'
+    : motivo === 'asignada' ? 'La PC de celulares de esta oficina la asignó la encargada. Si hay que cambiarla, pedíselo a ella.'
+    : motivo === 'enlace-otra-cosa' ? 'Ese enlace abre otra página: ahí no hay celulares. Fijate que esté bien copiado.'
+    : motivo === 'enlace-general' ? 'Ese es el enlace general de NODO Celulares, con todos los celulares. Pedile al encargado el de esta oficina (Perfiles y enlaces por oficina → Copiar recomendado).'
+    : motivo === 'enlace-sin-oficina' ? 'A ese enlace de NODO Celulares le falta la parte de la oficina. Pedile al encargado el de esta oficina (Perfiles y enlaces por oficina → Copiar recomendado).'
+    : motivo === 'enlace-vencido' ? 'Ese enlace de NODO Celulares cambió o se borró. Pedile al encargado el de esta oficina.'
+    : motivo === 'sin-respuesta' ? 'Ese enlace no contestó. Fijate que la PC de los celulares esté prendida y que el enlace esté bien copiado.'
+    : 'No se pudo guardar el enlace. Probá de nuevo.';
+}
+let _celularesPidiendoEnlace = false;
+
+// Las billeteras de la oficina, como están en Chunior: con sus nombres NODO reconoce cuál es la PC de sus celulares si no hay
+// enlace, y la ventana de Celulares y NEXO dicen a nombre de quién está cada una y en qué celular se abre (Juan, 29/12).
+function _celularesBilleteras(){
+  try{
+    return (typeof billeteras !== 'undefined' && Array.isArray(billeteras)) ? billeteras.map(function(b){
+      b = b || {};
+      return { nombre: String(b.NOMBRE_VISIBLE || b.ID_BILLETERA || ''), chunior: String(b.NOMBRE_CHUNIOR || ''), titular: String(b.TITULAR || ''), alias: String(b.CBU_ALIAS || b.ALIAS || ''), portal: String(b.SELECCIONADA_MANUAL || '').toUpperCase() === 'SI' };
+    }) : [];
+  }catch(_e){ return []; }
+}
+window.nodoBilleterasDeLaOficina = _celularesBilleteras;
 
 function _celularesBoton(){ return document.getElementById('navCelulares'); }
 
-// Se llama cuando queda resuelta la oficina (chunior-sesion-y-billeteras.js). Nunca frena nada.
 async function nodoCelularesRevisar(pcCodigo){
   const btn = _celularesBoton();
   if(!btn) return;
   const pc = String(pcCodigo || '').trim();
-  if(!pc || !(window.ctrlElectron && ctrlElectron.celularesEstado)){ btn.classList.add('hidden'); return; }
-  try{
-    const r = await ctrlElectron.celularesEstado(pc);
-    _celularesPc = pc;
-    btn.classList.toggle('hidden', !(r && r.ok && r.habilitado));
-  }catch(e){
-    console.warn('[celulares] estado', (e && e.message) || e);
-    btn.classList.add('hidden');
-  }
+  _celularesPc = pc;
+  const disponible = !!pc && !!(window.ctrlElectron && ctrlElectron.celularesAbrir && ctrlElectron.celularesGuardarEnlace);
+  btn.classList.toggle('hidden', !disponible);
+  btn.title = disponible ? 'Abrir los celulares de esta oficina · clic derecho: cambiar o desconectar el enlace' : 'Los celulares estarán disponibles cuando se resuelva la oficina';
 }
 window.nodoCelularesRevisar = nodoCelularesRevisar;
+
+// Clic derecho en el botón de Celulares: cambiar o desconectar el enlace de esta PC, sin reinstalar nada (Juan, 21/12).
+window.nodoCambiarCelulares = async function(){
+  const pc = _celularesPc || String(window.pcOperativa || '').trim();
+  if(!pc || !(window.ctrlElectron && ctrlElectron.celularesOlvidar && ctrlElectron.celularesGuardarEnlace)){
+    toast('Primero hay que abrir la oficina en NODO.', 'red');
+    return;
+  }
+  let actual = '';
+  let asignada = false;
+  try{ const st = await ctrlElectron.celularesEstado(pc); actual = (st && st.actual) || ''; asignada = !!(st && st.asignada); }catch(_e){}
+  if(asignada){
+    toast('La PC de celulares de esta oficina la asignó la encargada. Si hay que cambiarla, pedíselo a ella.', 'blue');
+    return;
+  }
+  const valor = await window.nodoPedirTexto({
+    titulo: 'Enlace de celulares de ' + pc,
+    texto: (actual ? 'Ahora se conecta a ' + actual + '. ' : 'Esta PC no tiene un enlace guardado. ')
+      + 'Pegá el enlace nuevo para cambiarlo. Si lo dejás vacío y tocás Guardar, NODO lo desconecta y no se vuelve a conectar solo hasta que pegues otro.',
+    confirmar: 'Guardar', requerido: false
+  });
+  if(valor === null) return;
+  if(!String(valor).trim()){
+    const r = await ctrlElectron.celularesOlvidar(pc);
+    if(r && r.ok) toast('Listo: se desconectó el enlace de celulares de ' + pc + '.', 'blue');
+    else toast('No se pudo desconectar. Probá de nuevo.', 'red');
+    return;
+  }
+  let limpio = String(valor).trim();
+  if(!/^https?:\/\//i.test(limpio)) limpio = 'http://' + limpio.replace(/^\/+/, '');
+  toast('Probando el enlace…', 'blue');
+  const g = await ctrlElectron.celularesGuardarEnlace(pc, limpio);
+  if(!g || g.ok !== true){
+    toast(_celularesMotivoEnlace(g && g.motivo), 'red');
+    return;
+  }
+  toast('Listo: se cambió el enlace de celulares de ' + pc + '.', 'blue');
+  const r = await ctrlElectron.celularesAbrir(pc, _celularesBilleteras());
+  if(!(r && r.ok === true)) toast('Se guardó el enlace, pero no se pudo abrir. Probá de nuevo.', 'red');
+};
+
+async function _celularesPedirEnlace(pc, porCaida, redTailscale){
+  if(_celularesPidiendoEnlace) return;
+  _celularesPidiendoEnlace = true;
+  try{
+    // Qué vio NODO antes de pedir el enlace (Juan, 21/12): así se sabe por qué no se abrió solo.
+    const ts = redTailscale || {};
+    const conNodo = Number(ts.conNodo) || 0;
+    const porque = porCaida ? 'Los celulares no contestan. Fijate que la PC del encargado esté prendida; si es así, el enlace cambió.'
+      : Number(ts.conCelulares) > 1 ? 'En la red hay ' + Number(ts.conCelulares) + ' PCs con celulares y NODO no puede saber cuál es la de esta oficina.'
+      : ts.motivo === 'enlace-vencido' ? 'El enlace guardado de NODO Celulares cambió o se borró.'
+      : ts.desconectado ? 'El enlace de celulares de esta PC está desconectado.'
+      : conNodo ? 'En la red hay ' + (conNodo === 1 ? 'una PC' : conNodo + ' PCs') + ' con NODO Celulares, pero esta oficina todavía no tiene su enlace.'
+      : ts.instalado === false ? 'Esta oficina todavía no tiene el enlace de sus celulares.'
+      : ts.disponible === false ? 'Tailscale está instalado pero no conectado' + (ts.estado ? ' (dice: ' + String(ts.estado).slice(0, 60) + ')' : '') + '.'
+      : Number(ts.pcs) ? 'NODO no encontró celulares en ninguna PC de la red.'
+      : 'Esta oficina todavía no tiene el enlace de sus celulares.';
+    const enlace = await window.nodoPedirTexto({
+      titulo: 'Celulares de ' + pc,
+      texto: porque + ' ' + _CELULARES_PEGAR,
+      confirmar: 'Conectar', requerido: true, faltaTexto: 'Pegá el enlace de los celulares.'
+    });
+    if(enlace === null) return;
+    const oficinaActual = String(_celularesPc || window.pcOperativa || '').trim();
+    if(oficinaActual.toUpperCase() !== pc.toUpperCase()){
+      toast('Cambió la oficina. Volvé a abrir Celulares desde la oficina actual.', 'blue');
+      return;
+    }
+    // Si pegan sólo la dirección (100.x.x.x:8000), se completa con http://.
+    let limpio = String(enlace).trim();
+    if(limpio && !/^https?:\/\//i.test(limpio)) limpio = 'http://' + limpio.replace(/^\/+/, '');
+    toast('Probando el enlace…', 'blue');
+    const guardado = await ctrlElectron.celularesGuardarEnlace(pc, limpio);
+    if(!guardado || guardado.ok !== true){
+      console.warn('[celulares] guardar enlace', guardado);
+      toast(_celularesMotivoEnlace(guardado && guardado.motivo), 'red');
+      return;
+    }
+    const r = await ctrlElectron.celularesAbrir(pc, _celularesBilleteras());
+    if(r && r.ok === true) return;
+    console.warn('[celulares] abrir tras vincular', r);
+    toast('Se guardó el enlace, pero no se pudo abrir. Probá de nuevo.', 'red');
+  }catch(e){
+    console.warn('[celulares] vincular', (e && e.message) || e);
+    toast('No se pudo conectar con los celulares. Probá de nuevo.', 'red');
+  }finally{
+    _celularesPidiendoEnlace = false;
+  }
+}
 
 window.nodoAbrirCelulares = async function(el){
   const pc = _celularesPc || String(window.pcOperativa || '').trim();
   if(!(window.ctrlElectron && ctrlElectron.celularesAbrir) || !pc){
-    toast('Los celulares no están disponibles en esta PC.', 'red');
+    toast('Primero hay que abrir la oficina en NODO.', 'red');
     return;
   }
   if(el) el.disabled = true;
+  const tarda = setTimeout(function(){ toast('Buscando los celulares…', 'blue'); }, 1500);
   try{
-    const r = await ctrlElectron.celularesAbrir(pc);
+    const r = await ctrlElectron.celularesAbrir(pc, _celularesBilleteras());
+    clearTimeout(tarda);
     if(r && r.ok === true) return;
     console.warn('[celulares] abrir', r);
-    if(r && r.motivo === 'apagado'){
-      toast('Los celulares no están activos en esta oficina.', 'blue');
-      const btn = _celularesBoton(); if(btn) btn.classList.add('hidden');
+    if(r && r.motivo === 'confirmar'){
+      await _celularesConfirmarEncontrados(pc, r.celulares || []);
+    }else if(r && r.motivo === 'apagado-admin'){
+      toast('Los celulares de esta oficina están apagados desde el admin.', 'blue');
+    }else if(r && r.motivo === 'asignada-sin-respuesta'){
+      toast('La PC de los celulares de esta oficina no contesta. Fijate que esté prendida.', 'red');
+    }else if(r && r.motivo === 'asignada-no-sirve'){
+      toast('El enlace de celulares que asignó la encargada para esta oficina ya no sirve. Avisale para que lo actualice.', 'red');
+    }else if(r && (r.motivo === 'sin-enlace' || r.motivo === 'sin-respuesta' || r.motivo === 'enlace-vencido')){
+      await _celularesPedirEnlace(pc, r.motivo === 'sin-respuesta',
+        Object.assign({}, r.tailscale || {}, { motivo: r.motivo, desconectado: r.desconectado === true }));
+    }else if(r && r.motivo === 'apagado'){
+      toast('La PC encargada no respondió. Pedile un enlace actualizado.', 'blue');
+      await _celularesPedirEnlace(pc, true);
     }else{
       toast('No se pudieron abrir los celulares. Probá de nuevo.', 'red');
     }
@@ -18904,6 +19672,470 @@ window.nodoAbrirCelulares = async function(el){
     console.warn('[celulares] abrir', (e && e.message) || e);
     toast('No se pudieron abrir los celulares. Probá de nuevo.', 'red');
   }finally{
+    clearTimeout(tarda);
     if(el) el.disabled = false;
   }
+};
+
+// NODO encontró por Tailscale una PC con celulares pero los nombres no alcanzan para saber que son de esta
+// oficina: se pregunta una vez y queda guardado (se cambia con clic derecho en el botón).
+async function _celularesConfirmarEncontrados(pc, nombres){
+  const muestra = nombres.slice(0, 8).join(', ') + (nombres.length > 8 ? ' y ' + (nombres.length - 8) + ' más' : '');
+  const eligio = await _celularesElegirCelular('¿Estos son los celulares de ' + pc + '?',
+    [{ serial: 'si', nombre: 'Sí, usar estos' }, { serial: 'no', nombre: 'No, pegar el enlace de los de ' + pc }],
+    'NODO encontró una PC con estos: ' + muestra + '.');
+  if(eligio === 'no'){ await _celularesPedirEnlace(pc, false); return; }
+  if(eligio !== 'si') return;
+  const u = await ctrlElectron.celularesUsarEncontrados(pc);
+  const r = u && u.ok ? await ctrlElectron.celularesAbrir(pc, _celularesBilleteras()) : null;
+  if(!(r && r.ok === true)) toast('No se pudieron abrir los celulares. Probá de nuevo.', 'red');
+}
+
+if(window.ctrlElectron && ctrlElectron.onCelularesServidorCaido){
+  ctrlElectron.onCelularesServidorCaido(async datos => {
+    const pc = String(datos && datos.pcCodigo || '').trim();
+    const actual = _celularesPc || String(window.pcOperativa || '').trim();
+    if(!pc || pc.toUpperCase() !== actual.toUpperCase()) return;
+    let asignada = false;
+    try{ const st = await ctrlElectron.celularesEstado(pc); asignada = !!(st && st.asignada); }catch(_e){}
+    if(asignada){
+      toast('Se perdió la conexión con los celulares. Fijate que la PC de los celulares esté prendida.', 'red');
+      return;
+    }
+    toast('Se perdió la conexión con los celulares. Pegá el enlace actualizado de la encargada.', 'red');
+    await _celularesPedirEnlace(pc, true);
+  });
+}
+
+// ── Abrir la billetera o la línea en su celular (Juan, 21/12) ─────────────────────────────────────────
+// "¿Para qué necesitamos que el celular abra MP? Si es para transferir, ponelo al lado del retiro, que copie el
+// CBU y abra MP." NODO abre la pantalla del celular de esa billetera con la app ya abierta. Para pegar el
+// alias en el celular: tocar el campo y Ctrl+V (la pantalla del celular pega lo copiado en la PC).
+
+function _celularesCopiar(texto){
+  const t = String(texto || '');
+  if(!t) return Promise.resolve(false);
+  const aMano = function(){
+    try{
+      const ta = document.createElement('textarea');
+      ta.value = t; ta.setAttribute('readonly','');
+      ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;padding:0;border:0';
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand('copy'); ta.remove(); return ok;
+    }catch(_e){ return false; }
+  };
+  try{
+    if(navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t).then(function(){ return true; }, aMano);
+  }catch(_e){}
+  return Promise.resolve(aMano());
+}
+
+// Elegir el celular de una billetera o línea (una sola vez por oficina; clic derecho en el botón lo cambia).
+function _celularesElegirCelular(titulo, opciones, aclaracion){
+  return new Promise(function(resolve){
+    const anterior = document.getElementById('nodoCelularesElegir');
+    if(anterior) anterior.remove();
+    const capa = document.createElement('div');
+    capa.id = 'nodoCelularesElegir';
+    capa.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(5,8,12,.72);display:flex;align-items:center;justify-content:center;padding:18px';
+    const caja = document.createElement('div');
+    caja.setAttribute('role','dialog');
+    caja.setAttribute('aria-modal','true');
+    caja.style.cssText = 'width:min(420px,100%);max-height:80vh;overflow:auto;box-sizing:border-box;background:#111821;border:1px solid #2b3442;border-radius:12px;padding:16px;color:#e6edf3;font:13px/1.45 system-ui,sans-serif;box-shadow:0 20px 60px rgba(0,0,0,.5)';
+    const t = document.createElement('div');
+    t.textContent = titulo;
+    t.style.cssText = 'font-weight:800;font-size:14px;margin-bottom:4px';
+    const ayuda = document.createElement('div');
+    ayuda.textContent = aclaracion || 'Se elige una sola vez. Para cambiarlo, clic derecho en el mismo botón.';
+    ayuda.style.cssText = 'color:#8b949e;margin-bottom:10px;font-size:12px';
+    caja.append(t, ayuda);
+    let cerrado = false;
+    const cerrar = function(v){ if(cerrado) return; cerrado = true; capa.remove(); document.removeEventListener('keydown', tecla, true); resolve(v); };
+    const tecla = function(e){ if(e.key === 'Escape'){ e.preventDefault(); cerrar(null); } };
+    (opciones || []).forEach(function(op){
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = (op.nombre || 'Celular') + (op.conectado === false ? ' · desconectado' : '');
+      b.style.cssText = 'display:block;width:100%;margin:0 0 8px;padding:10px 12px;border-radius:8px;border:1px solid #2f6f4f;background:#13251c;color:#d1e7dd;font-weight:700;font-size:14px;text-align:left;cursor:pointer' + (op.conectado === false ? ';opacity:.6' : '');
+      b.addEventListener('click', function(){ cerrar(op.serial); });
+      caja.appendChild(b);
+    });
+    const cancelar = document.createElement('button');
+    cancelar.type = 'button';
+    cancelar.textContent = 'Cancelar';
+    cancelar.style.cssText = 'margin-top:4px;border-radius:8px;padding:8px 14px;font-weight:800;font-size:13px;cursor:pointer;border:1px solid #3b4654;background:transparent;color:#e6edf3';
+    cancelar.addEventListener('click', function(){ cerrar(null); });
+    caja.appendChild(cancelar);
+    capa.addEventListener('click', function(e){ if(e.target === capa) cerrar(null); });
+    document.addEventListener('keydown', tecla, true);
+    capa.appendChild(caja);
+    document.body.appendChild(capa);
+  });
+}
+
+const _CELULARES_PROBLEMA_ENLACE = ['sin-enlace','sin-respuesta','confirmar','enlace-vencido','apagado-admin','asignada-sin-respuesta','asignada-no-sirve','apagado'];
+
+// objetivo = { tipo:'billetera'|'linea', nombre }. opciones = { copiar, para:'retiro'|'carga'|'linea', elegir }.
+window.nodoCelularAbrirEn = async function(objetivo, opciones){
+  const op = opciones || {};
+  const pc = _celularesPc || String(window.pcOperativa || '').trim();
+  if(!(window.ctrlElectron && ctrlElectron.celularesAbrirEn) || !pc){
+    toast('Abrir el celular funciona en NODO de escritorio, con la oficina abierta.', 'red');
+    return;
+  }
+  const nombre = String(objetivo && objetivo.nombre || '').trim();
+  if(!nombre){ toast(objetivo && objetivo.tipo === 'linea' ? 'Falta el nombre de la línea.' : 'Elegí la billetera primero.', 'red'); return; }
+  let copiado = false;
+  if(op.copiar) copiado = await _celularesCopiar(op.copiar);
+  let r = await ctrlElectron.celularesAbrirEn(pc, objetivo, { elegir: op.elegir === true, billeteras: _celularesBilleteras() });
+  if(r && r.motivo === 'elegir'){
+    if(!Array.isArray(r.opciones) || !r.opciones.length){ toast('No hay ningún celular de esta oficina conectado.', 'red'); return; }
+    const titulo = objetivo.tipo === 'linea' ? '¿Cuál es el celular de la línea ' + nombre + '?' : '¿En qué celular está ' + nombre + '?';
+    const serial = await _celularesElegirCelular(titulo, r.opciones);
+    if(!serial) return;
+    r = await ctrlElectron.celularesAbrirEn(pc, objetivo, { serial: serial });
+  }
+  const copia = op.copiar ? (copiado ? 'Alias/CBU copiado. ' : 'No se pudo copiar el alias/CBU: ' + op.copiar + '. ') : '';
+  if(r && r.ok){
+    if(r.sinApp){ toast(copia + 'Se abrió la pantalla de ' + r.celular + '. Abrí la app a mano: NODO Celulares de la PC del encargado está desactualizado.', 'blue'); return; }
+    const app = r.app || (objetivo.tipo === 'linea' ? 'WhatsApp' : 'la billetera');
+    // Con el enlace de siempre (:8000) NODO llega hasta la pantalla del celular; la app la abre el operador.
+    if(r.aMano){
+      toast(copia + 'Se abrió la pantalla de ' + r.celular + '. Abrí ' + app + ' ahí'
+        + (op.para === 'retiro' ? ', tocá donde va el alias o CBU y apretá Ctrl+V.' : op.para === 'carga' ? ' y fijate si entró la plata.' : '.'), 'green');
+      return;
+    }
+    if(op.para === 'retiro') toast(copia + 'Se abrió ' + app + ' en ' + r.celular + '. Tocá donde va el alias o CBU y apretá Ctrl+V.', 'green');
+    else if(op.para === 'carga') toast('Se abrió ' + app + ' en ' + r.celular + '. Fijate en la actividad si entró la plata.', 'green');
+    else toast(copia + 'Se abrió ' + app + ' en ' + r.celular + '.', 'green');
+    return;
+  }
+  const m = r && r.motivo;
+  if(m === 'celular-desconectado') toast(copia + 'El celular ' + r.celular + ' no está conectado a la PC del encargado.', 'red');
+  else if(m === 'app') toast(copia + r.celular + ': ' + (r.error || 'no se pudo abrir la aplicación') + '.', 'red');
+  else if(m === 'sin-celulares') toast('No hay ningún celular de esta oficina conectado.', 'red');
+  else if(m === 'sin-pagina') toast('No se pudo llegar a los celulares. Probá de nuevo.', 'red');
+  else if(_CELULARES_PROBLEMA_ENLACE.indexOf(m) >= 0){ await window.nodoAbrirCelulares(null); }
+  else toast('No se pudo abrir el celular. Probá de nuevo.', 'red');
+};
+
+// Botón de la ventana Aprobar: la billetera elegida en "Billetera destino" (en un retiro, desde la que se paga).
+window.nodoAbrirBilleteraDeModal = function(btn, elegir){
+  const sel = document.getElementById('portalJobBilletera');
+  const opcion = sel && sel.selectedOptions && sel.selectedOptions[0];
+  let nombre = '';
+  try{
+    const lista = (typeof billeteras !== 'undefined' && Array.isArray(billeteras)) ? billeteras : [];
+    const b = sel && sel.value ? lista.find(function(x){ return String(x.ID_BILLETERA) === String(sel.value); }) : null;
+    nombre = b ? String(b.NOMBRE_VISIBLE || b.ID_BILLETERA || '') : '';
+  }catch(_e){}
+  if(!nombre && opcion) nombre = String(opcion.textContent || '').replace(/\s+—\s+.*$/, '').trim();
+  const para = (btn && btn.dataset && btn.dataset.para) === 'carga' ? 'carga' : 'retiro';
+  return window.nodoCelularAbrirEn({ tipo: 'billetera', nombre: nombre }, { copiar: para === 'retiro' ? ((btn && btn.dataset && btn.dataset.valor) || '') : '', para: para, elegir: elegir === true });
+};
+
+// Botón del aviso de líneas de WhatsApp caídas.
+window.nodoAbrirLineaEnCelular = function(btn, elegir){
+  return window.nodoCelularAbrirEn({ tipo: 'linea', nombre: (btn && btn.dataset && btn.dataset.linea) || '' }, { para: 'linea', elegir: elegir === true });
+};
+// ── NEXO · EL APARTADO DE REVISIÓN ─────────────────────────────────────────────────────────
+// La ventana vive en main/nexo-ventana.js. Acá sólo está el botón del menú, que aparece si la oficina lo tiene
+// prendido (nexo_oficinas en el servidor), y lo que NODO le cuenta: oficina, operador y pedidos esperando.
+const _nexoV = { pc: '', nexo: false, espera: false, avisos: false, minRetiro: 0, dicho: '' };
+function _nexoOperador(){
+  const o = (typeof operador !== 'undefined' && operador) || window.operador || {};
+  return String(o.usuario || o.nombre || '').trim();
+}
+// Lo usan los carteles: null = esta oficina no lo tiene, y todo sigue como siempre.
+window.nodoNexo = function(){ return _nexoV.nexo ? { pc: _nexoV.pc, espera: _nexoV.espera, avisos: _nexoV.avisos, operador: _nexoOperador() } : null; };
+// El mínimo de retiro de esta oficina, para decírselo al jugador. 0 = no se sabe: ahí no se nombra ninguno.
+window.nodoMinimoRetiro = function(){ return _nexoV.minRetiro; };
+// Una consulta de NEXO desde el panel. Si falla o tarda, devuelve null y el cartel sigue como si no estuviera.
+window.nodoNexoPedir = async function(funcion, datos){
+  if(!_nexoV.nexo) return null;
+  try{
+    const consulta = supabaseClient.rpc(funcion, Object.assign({ p_secret: window.PANEL_DATA_SECRET, p_pc_codigo: _nexoV.pc }, datos || {}));
+    const r = await Promise.race([consulta, new Promise(function(listo){ setTimeout(function(){ listo(null); }, 6000); })]);
+    return r && !r.error && r.data ? r.data : null;
+  }catch(_e){ return null; }
+};
+window.nodoNexoHacer = function(accion, usuario, dato){
+  return window.nodoNexoPedir('nexo_hacer_v1', { p_operador: _nexoOperador(), p_accion: accion, p_usuario: usuario || null, p_dato: dato || {} });
+};
+async function nodoNexoRevisar(pcCodigo){
+  const btn = document.getElementById('navNexo');
+  const pc = String(pcCodigo || '').trim().toUpperCase();
+  _nexoV.pc = pc; _nexoV.nexo = false; _nexoV.espera = false; _nexoV.avisos = false; _nexoV.minRetiro = 0; _nexoV.dicho = '';
+  document.body.classList.remove('con-avisos');
+  if(btn) btn.classList.add('hidden');
+  if(!pc || !(window.ctrlElectron && ctrlElectron.nexoEstado)) return;
+  let st = null;
+  try{ st = await ctrlElectron.nexoEstado({ pc: pc, clave: window.PANEL_DATA_SECRET }); }catch(_e){}
+  if(_nexoV.pc !== pc) return;   // cambió la oficina mientras contestaba
+  _nexoV.minRetiro = Number(st && st.ok && st.minRetiro) || 0;
+  _nexoV.nexo = !!(st && st.ok && st.nexo); _nexoV.espera = _nexoV.nexo && !!st.espera; _nexoV.avisos = _nexoV.nexo && !!st.avisos;
+  document.body.classList.toggle('con-avisos', _nexoV.avisos);
+  if(btn) btn.classList.toggle('hidden', !_nexoV.nexo);
+  try{ ctrlElectron.nexoActualizar({ pc: _nexoV.nexo ? pc : '', operador: _nexoOperador(), clave: window.PANEL_DATA_SECRET }); }catch(_e){}
+}
+window.nodoNexoRevisar = nodoNexoRevisar;
+// Lo llama la lista de Inicio cada vez que se dibuja: a NEXO se le avisa sólo si cambió algo.
+window.nodoNexoPedidos = function(cuantos){
+  if(!_nexoV.nexo) return;
+  const op = _nexoOperador(), clave = cuantos + '|' + op;
+  if(clave === _nexoV.dicho) return;
+  _nexoV.dicho = clave;
+  try{ ctrlElectron.nexoActualizar({ pedidos: cuantos, operador: op }); }catch(_e){}
+};
+window.nodoAbrirNexo = async function(){
+  if(!_nexoV.nexo) return;
+  if(!_nexoOperador()){ toast('Primero entrá a Chunior, así queda anotado quién trabaja.', 'orange'); return; }
+  let r = null;
+  try{ r = await ctrlElectron.nexoAbrir({ pc: _nexoV.pc, operador: _nexoOperador(), clave: window.PANEL_DATA_SECRET }); }catch(_e){}
+  if(!r || !r.ok) toast('No se pudo abrir NEXO. Probá de nuevo.', 'red');
+};
+try{
+  if(window.ctrlElectron && ctrlElectron.onNexoIr) ctrlElectron.onNexoIr(function(d){
+    const u = String((d && d.usuario) || '').trim();
+    if(u && typeof window.abrirPerfilJugador === 'function') window.abrirPerfilJugador(u);
+  });
+}catch(_e){}
+
+// ── "NO LA VEO": EL PEDIDO ESPERA AL JUGADOR EN VEZ DE RECHAZARSE (Juan, 24/12) ───────────────
+// El servidor anota la espera adentro del pedido (metadata.espera) y no le cambia el estado: una PC con un NODO
+// viejo lo sigue viendo abierto. null = nunca se le preguntó.
+window.nodoEsperaDe = function(s){
+  let m = s && (s.METADATA !== undefined ? s.METADATA : s.metadata);
+  if(typeof m === 'string'){ try{ m = JSON.parse(m); }catch(_e){ m = null; } }
+  const e = m && m.espera;
+  if(!e || !e.vence) return null;
+  const vence = Date.parse(e.vence) || 0;
+  const respuesta = String(e.respuesta || '').toUpperCase();
+  const esperando = vence > Date.now() && respuesta !== 'YA';
+  return { esperando: esperando, vence: vence, respuesta: respuesta, respondio: e.respondio || null, veces: Number(e.n) || 1, nombre: String(e.nombre || '') };
+};
+// → { ok } si quedó esperando; { ok:false } si hay que decidir ahora (apagado, ya se le preguntó dos veces, sin conexión).
+window.nodoEsperaAbrir = async function(id, usuario){
+  const n = window.nodoNexo();
+  if(!n || !n.espera) return { ok: false, motivo: 'APAGADO' };
+  const r = await window.nodoNexoPedir('nexo_espera_abrir_v1', { p_solicitud_id: Number(id), p_operador: n.operador });
+  // Puede tener el Portal cerrado: si tiene las notificaciones prendidas, le llega. No se espera.
+  if(r && r.ok && usuario && typeof window.nodoNexoNotificar === 'function'){
+    try{ Promise.resolve(window.nodoNexoNotificar(usuario, 'Tu cajero todavía no ve tu transferencia. Entrá y decinos si ya la hiciste.')).catch(function(){}); }catch(_e){}
+  }
+  return r || { ok: false, motivo: 'SIN_CONEXION' };
+};
+// ── QUÉ VE EL JUGADOR, Y AVISOS QUE LE QUEDAN FIJOS (Juan, 26/12) ─────────────────────────────
+// Reemplaza a "mandame una captura": el Portal del jugador cuenta qué pantalla está mostrando, y lo que se le
+// avisa acá le queda arriba de todo hasta que lo resuelve. Servidor: servidor/nexo-avisos.sql, por oficina.
+// Va ADENTRO del chat, de Ver y de la ficha: un renglón siempre a la vista y, si lo tocan, los avisos. La primera
+// versión flotaba y tapaba el chat (Juan, 26/12: "no entiendo por qué eso aparece ahí").
+// {de} es el monto de lo que tiene sin resolver.
+const AVISOS_JUGADOR = [
+  ['COMPROBANTE', 'Pedirle el comprobante', 'Mandanos el comprobante de tu transferencia{de}. Que se vean el monto, la fecha y el nombre de quien la hizo.'],
+  ['TITULAR', 'Preguntarle quién transfirió', 'Decinos el nombre y apellido de quien hizo la transferencia{de}, así la encontramos.'],
+  ['NO_LLEGO', 'Decirle que no llegó la plata', 'Todavía no encontramos tu transferencia{de}. Decinos a qué cuenta la mandaste y a qué hora, o subí el comprobante.'],
+  ['RETIRO', 'Decirle que su retiro está en marcha', 'Tu retiro{de} ya está en marcha. No hace falta que mandes otro pedido.'],
+  ['TEXTO', 'Escribirle otra cosa', '']
+];
+const VJ_HIZO = { CARGA: 'pidió una carga', RETIRO: 'pidió un retiro', CAMBIO_CLAVE: 'pidió cambiar la clave', SOPORTE: 'escribió en el chat', MENSAJE: 'escribió en el chat', ENLACE: 'entró con un enlace' };
+const VJ_QUEDO = { CARGA: { ACREDITADA: 'acreditada', RECHAZADA: 'rechazada', CANCELADA: 'cancelada' }, RETIRO: { PAGADA: 'pagado', ACREDITADA: 'pagado', RECHAZADA: 'rechazado', CANCELADA: 'cancelado' },
+  CAMBIO_CLAVE: { APROBADA: 'hecho', ACREDITADA: 'hecho', RECHAZADA: 'rechazado' } };
+// Por jugador, para que un repintado de la ficha no pierda lo abierto ni lo escrito.
+const _vj = {};
+function _vjDe(u){ const k = String(u || '').trim().toLowerCase(); return _vj[k] || (_vj[k] = { r: null, at: 0, abierto: false, tipo: '', texto: '' }); }
+function _vjHace(seg){
+  if(seg < 60) return 'recién';
+  if(seg < 3600) return 'hace ' + Math.round(seg / 60) + ' min';
+  if(seg < 86400) return 'hace ' + Math.round(seg / 3600) + ' h';
+  const d = Math.round(seg / 86400); return 'hace ' + d + (d === 1 ? ' día' : ' días');
+}
+function _vjHora(iso){
+  const d = new Date(iso); if(isNaN(d)) return '';
+  const hoy = d.toDateString() === new Date().toDateString();
+  return (hoy ? '' : d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' }) + ' ') + d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+function _vjPlata(m){ return Number(m) > 0 ? ' de $' + Number(m).toLocaleString('es-AR') : ''; }
+function _vjCuando(iso){
+  const seg = (Date.now() - Date.parse(iso)) / 1000;
+  if(isNaN(seg)) return '';
+  if(seg < 86400) return _vjHace(seg);
+  return 'el ' + (seg < 180 * 86400 ? _vjHora(iso) : new Date(iso).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' }));
+}
+// Lo que se sabe por sus pedidos, sus mensajes y los enlaces con los que entró. No depende de que su Portal lo cuente
+// (Juan, 29/12: "este aviso de todavía no entró no está enganchado a nada"). Mismo criterio que Intercom: se separa lo
+// último que hizo él de lo que le mandamos nosotros.
+function _vjHechos(h){
+  const abiertos = (h.abiertos || []).slice(0, 2), u = h.ultima, f = abiertos.map(function(a){
+    const ret = a.tipo === 'RETIRO';
+    return '<b>Tiene ' + (ret ? 'un retiro' : 'una carga') + _vjPlata(a.monto) + ' sin resolver</b>, ' + (ret ? 'pedido ' : 'pedida ') + _vjCuando(a.cuando);
+  });
+  if(u && !abiertos.some(function(a){ return a.tipo === u.que && a.cuando === u.cuando; })){
+    const quedo = VJ_QUEDO[u.que] && VJ_QUEDO[u.que][u.estado];
+    f.push('Lo último que hizo: <b>' + (VJ_HIZO[u.que] || 'usó el portal') + _vjPlata(u.monto) + '</b>, ' + _vjCuando(u.cuando) + (quedo ? ' (' + quedo + ')' : ''));
+  }
+  return f.length ? f.map(function(x){ return '<span>' + x + '</span>'; }).join(' · ') : '<span>Está validado, pero nunca pidió nada ni escribió</span>';
+}
+// De qué se le puede avisar: sale de lo que tiene sin resolver, no de una lista fija. Sin ese dato se ofrecen todos.
+function _vjTemas(e){
+  const h = e.r && e.r.hechos; if(!h) return null;
+  const abierto = function(t){ return (h.abiertos || []).find(function(a){ return a.tipo === t; }); };
+  const reciente = function(iso, horas){ const t = Date.parse(iso || ''); return t > 0 && Date.now() - t < horas * 3600000; };
+  const carga = abierto('CARGA') || h.caida, retiro = abierto('RETIRO'), temas = { TEXTO: {} };
+  // Con una carga abierta o caída en el día; o si escribió hoy, que es cuando reclama una que no pidió.
+  if(carga || (h.ultima && /^(MENSAJE|SOPORTE)$/.test(h.ultima.que) && reciente(h.ultima.cuando, 24))) temas.COMPROBANTE = temas.TITULAR = temas.NO_LLEGO = carga || {};
+  if(retiro) temas.RETIRO = retiro;
+  return temas;
+}
+function _vjPantalla(r){
+  if(!r) return '<span>Leyendo…</span>';
+  if(r.fallo) return '<span>No se pudo leer. Se vuelve a intentar solo.</span>';
+  const p = r.pantalla, h = r.hechos;
+  // Lo que contó su pantalla vale mientras no haya hecho algo después por otro lado.
+  const despues = h && h.ultima && r.hace != null && (Date.now() - Date.parse(h.ultima.cuando)) / 1000 < r.hace - 90;
+  if(h && (!p || r.hace == null || despues)) return _vjHechos(h);
+  if(!p || r.hace == null) return '<span>No hay datos de qué ve</span>';
+  const enVivo = r.hace <= 90;
+  const donde = { home: 'el inicio', carga: 'Cargar', retiro: 'Retirar', estado: 'Estado', chat: 'el chat', clave: 'cambio de clave', casino: 'el casino' }[p.pantalla] || 'el portal';
+  const f = ['<b class="' + (enVivo ? 'vivo' : '') + '">' + (enVivo ? 'Está en ' + donde : 'Estuvo en ' + donde + ' ' + _vjHace(r.hace)) + '</b>'];
+  if(p.pedido){
+    const seg = p.desde ? Math.max(0, Math.round((Date.now() - Date.parse(p.desde)) / 1000)) : NaN;
+    f.push('<span>ve su ' + (p.tipo === 'RETIRO' ? 'retiro' : 'carga') + (p.monto ? ' de $' + Number(p.monto).toLocaleString('es-AR') : '') + ' en revisión' + (isNaN(seg) ? '' : ', pedida ' + _vjHace(seg)) + '</span>');
+  } else f.push('<span>no ve ningún pedido abierto</span>');
+  if(p.cartel === 'ESPERA') f.push('<span>tiene la pregunta "¿Ya la hiciste?"</span>');
+  if(p.cuenta) f.push('<span>le figura la cuenta <b>' + escapeHtml(p.cuenta) + '</b></span>');
+  return f.join(' · ');
+}
+function _vjAvisos(lista){
+  const abiertos = lista.filter(function(a){ return a.abierto; }), viejos = lista.filter(function(a){ return !a.abierto && a.cerrado_por !== 'REEMPLAZADO'; }).slice(0, abiertos.length ? 0 : 1);
+  const uno = function(a){
+    const estado = a.abierto ? (a.visto ? '<i class="si">Lo vio ' + _vjHora(a.visto) + '</i>' : '<i class="no">Todavía no lo vio</i>')
+      : '<i>' + (a.cerrado_por === 'JUGADOR' ? 'Lo resolvió ' + _vjHora(a.cerrado) : a.cerrado_por === 'RESUELTO' ? 'Se resolvió ' + _vjHora(a.cerrado) : a.cerrado ? 'Lo quitó ' + escapeHtml(a.cerrado_por || '') : 'Venció') + '</i>';
+    return '<li><div>' + escapeHtml(a.texto) + '<small>' + escapeHtml(a.operador || '') + ' · ' + _vjHora(a.creado) + ' · ' + estado + '</small></div>'
+      + (a.abierto ? '<button type="button" class="mini-btn gray" data-id="' + Number(a.id) + '" onclick="nodoAvisoQuitar(this)">Quitar</button>' : '') + '</li>';
+  };
+  return (abiertos.length ? '<h5>Tiene fijo arriba</h5><ul>' + abiertos.map(uno).join('') + '</ul>' : '')
+    + (viejos.length ? '<h5>El último</h5><ul class="viejos">' + viejos.map(uno).join('') + '</ul>' : '');
+}
+function _vjTipos(e){
+  const temas = _vjTemas(e), van = AVISOS_JUGADOR.filter(function(a){ return !temas || temas[a[0]]; });
+  // Con una sola opción no hay nada que elegir: queda el cuadro para escribirle. La clave no es un mensaje: el botón
+  // la cambia y se la manda (Juan, 29/12: "le enviamos la clave y no hay algo para cambiarla").
+  return (van.length < 2 ? '' : van.map(function(a){ return '<button type="button" class="' + (e.tipo === a[0] ? 'on' : '') + '" data-t="' + a[0] + '" onclick="nodoAvisoElegir(this)">' + a[1] + '</button>'; }).join(''))
+    + '<button type="button" class="mini-btn yellow vj-clave" onclick="nodoAvisoClave(this)">🔑 Cambiarle la clave</button>';
+}
+// Los textos que la oficina escribió en NEXO, en Notificar: con un toque quedan escritos acá, con su usuario puesto (Juan, 29/12).
+const _vjDicho = { at: 0, lista: [] };
+async function _vjTextosLeer(u){
+  if(Date.now() - _vjDicho.at < 300000) return;
+  _vjDicho.at = Date.now();
+  const r = await window.nodoNexoPedir('nexo_textos_v1');
+  if(r && r.ok && Array.isArray(r.textos)){ _vjDicho.lista = r.textos; _vjPintarDe(u); }
+}
+function _vjTextos(e){
+  if(e.tipo !== 'TEXTO') return '';
+  return _vjDicho.lista.map(function(t, i){ return '<button type="button" title="' + escapeHtml(t.texto) + '" data-i="' + i + '" onclick="nodoAvisoGuardado(this)">' + escapeHtml(t.titulo || String(t.texto).slice(0, 30)) + '</button>'; }).join('');
+}
+function _vjUna(e){ const t = _vjTemas(e); return !!t && Object.keys(t).length < 2; }
+function _vjCuerpo(e, u){
+  if(!e.tipo && _vjUna(e)) e.tipo = 'TEXTO';
+  return '<p class="vj-para">Esto le aparece a <b>' + escapeHtml(u) + '</b>, arriba de todo en su portal, hasta que lo resuelva.</p><div class="vj-tipos">' + _vjTipos(e) + '</div><div class="vj-tipos vj-textos"></div>'
+    + '<div class="vj-escribir' + (e.tipo ? '' : ' hidden') + '"><textarea rows="2" maxlength="280" placeholder="Qué le querés decir" oninput="nodoAvisoTexto(this)">' + escapeHtml(e.texto) + '</textarea><button type="button" class="mini-btn blue" onclick="nodoAvisoMandar(this)">Mandárselo</button></div><div class="vj-lista"></div>';
+}
+function _vjPintar(el){
+  const u = el.getAttribute('data-usuario') || '', e = _vjDe(u);
+  if(el._de !== u || !el.firstChild){
+    el._de = u; el._linea = el._lista = null;
+    el.innerHTML = '<div class="vj-fila"><div class="vj-linea"></div><button type="button" class="mini-btn blue" onclick="nodoAvisosAbrir(this)"></button></div><div class="vj-cuerpo' + (e.abierto ? '' : ' hidden') + '">' + (e.abierto ? _vjCuerpo(e, u) : '') + '</div>';
+  }
+  const avisos = (e.r && Array.isArray(e.r.avisos)) ? e.r.avisos : [], fijos = avisos.filter(function(a){ return a.abierto; });
+  const sinVer = fijos.filter(function(a){ return !a.visto; }).length;
+  const linea = _vjPantalla(e.r) + (fijos.length ? ' · <i class="' + (sinVer ? 'no' : 'si') + '">' + (sinVer ? sinVer + (sinVer === 1 ? ' aviso sin ver' : ' avisos sin ver') : (fijos.length === 1 ? 'vio el aviso' : 'vio los avisos')) + '</i>' : '');
+  if(el._linea !== linea){ el._linea = linea; el.querySelector('.vj-linea').innerHTML = linea; }
+  el.querySelector('.vj-fila button').textContent = e.abierto ? 'Cerrar' : 'Avisarle';
+  const caja = el.querySelector('.vj-lista'); if(!caja) return;
+  const tipos = _vjTipos(e);
+  if(el._tipos !== tipos){ el._tipos = tipos; el.querySelector('.vj-tipos').innerHTML = tipos; }
+  const textos = _vjTextos(e), donde = el.querySelector('.vj-textos'); if(donde && donde._van !== textos){ donde._van = textos; donde.innerHTML = textos; }
+  if(e.tipo === 'TEXTO') _vjTextosLeer(u);
+  const lista = _vjAvisos(avisos);
+  if(el._lista !== lista){ el._lista = lista; caja.innerHTML = lista; }
+}
+function _vjPintarDe(u){
+  const k = String(u || '').trim().toLowerCase();
+  document.querySelectorAll('.ver-jugador').forEach(function(el){ if(String(el.getAttribute('data-usuario') || '').trim().toLowerCase() === k) _vjPintar(el); });
+}
+async function _vjLeer(u){
+  const e = _vjDe(u); e.at = Date.now();
+  const r = await window.nodoNexoPedir('nexo_jugador_ve_v1', { p_usuario: u });
+  if(r && r.ok) e.r = r; else if(!e.r) e.r = { fallo: true };
+  _vjPintarDe(u);
+}
+// Pone cada renglón con el jugador que corresponde. Sólo lee del que está a la vista, cada 10 segundos.
+function _vjVuelta(){
+  const n = window.nodoNexo && window.nodoNexo();
+  if(document.hidden || !n || !n.avisos) return;
+  const chat = String(window.__nodoChatCurrentUser || '').trim();
+  document.querySelectorAll('.ver-jugador').forEach(function(el){
+    if(el.hasAttribute('data-chat') && el.getAttribute('data-usuario') !== chat) el.setAttribute('data-usuario', chat);
+    const u = String(el.getAttribute('data-usuario') || '').trim(), e = _vjDe(u);
+    // Sin validar en el portal no hay a quién avisarle: no va nada. Se sigue mirando por si lo validan con la ficha abierta.
+    const sinPortal = !!(e.r && e.r.hechos && !e.r.hechos.validado);
+    el.classList.toggle('hidden', !u || sinPortal);
+    if(!u || (sinPortal ? el.parentElement : el).offsetParent === null) return;
+    if(!sinPortal) _vjPintar(el);
+    if(Date.now() - e.at >= 10000) _vjLeer(u);
+  });
+}
+window.nodoVerJugadorVuelta = _vjVuelta;
+try{ setInterval(_vjVuelta, 1000); }catch(_e){}
+function _vjCaja(btn){ return btn.closest('.ver-jugador'); }
+window.nodoAvisosAbrir = function(btn){
+  const el = _vjCaja(btn), e = _vjDe(el.getAttribute('data-usuario')), c = el.querySelector('.vj-cuerpo');
+  e.abierto = !e.abierto; el._lista = null;
+  c.classList.toggle('hidden', !e.abierto); c.innerHTML = e.abierto ? _vjCuerpo(e, el.getAttribute('data-usuario') || '') : '';
+  _vjPintar(el);
+};
+window.nodoAvisoClave = function(btn){ window.cambiarClaveJugador(_vjCaja(btn).getAttribute('data-usuario')); };
+window.nodoAvisoElegir = function(btn){
+  const a = AVISOS_JUGADOR.find(function(x){ return x[0] === btn.getAttribute('data-t'); }); if(!a) return;
+  const el = _vjCaja(btn), e = _vjDe(el.getAttribute('data-usuario')), temas = _vjTemas(e);
+  e.tipo = a[0]; e.texto = a[2].replace('{de}', _vjPlata(temas && temas[a[0]] && temas[a[0]].monto));
+  _vjPintar(el);
+  el.querySelector('.vj-escribir').classList.remove('hidden');
+  const t = el.querySelector('textarea'); t.value = e.texto; t.focus();
+};
+window.nodoAvisoGuardado = function(btn){
+  const x = _vjDicho.lista[Number(btn.getAttribute('data-i'))]; if(!x) return;
+  const el = _vjCaja(btn), u = String(el.getAttribute('data-usuario') || '').trim(), t = el.querySelector('textarea');
+  t.value = _vjDe(u).texto = String(x.texto || '').replace(/\{usuario\}/gi, u).slice(0, 280); t.focus();
+};
+window.nodoAvisoTexto = function(t){ _vjDe(_vjCaja(t).getAttribute('data-usuario')).texto = t.value; };
+window.nodoAvisoMandar = async function(btn){
+  const el = _vjCaja(btn), u = String(el.getAttribute('data-usuario') || '').trim(), e = _vjDe(u);
+  const texto = String(e.texto || '').trim(), n = window.nodoNexo();
+  if(texto.length < 3){ toast('Escribí qué le querés decir.', 'orange'); return; }
+  if(!n || !n.operador){ toast('Primero entrá a Chunior, así queda anotado quién lo avisó.', 'orange'); return; }
+  btn.disabled = true;
+  try{
+    const r = await window.nodoNexoPedir('nexo_aviso_mandar_v1', { p_operador: n.operador, p_usuario: u, p_tipo: e.tipo, p_texto: texto });
+    if(!r || !r.ok){
+      toast({ YA_TRES: 'Ya tiene tres avisos. Quitá uno antes.', NO_ESTA: 'Ese usuario no está validado en esta oficina.' }[r && r.motivo] || 'No se pudo dejar el aviso. Probá de nuevo.', 'red');
+      return;
+    }
+    toast('Listo. A ' + u + ' le queda fijo hasta que lo resuelva.', 'green');
+    try{ if(typeof window.nodoNexoNotificar === 'function') Promise.resolve(window.nodoNexoNotificar(u, texto)).catch(function(){}); }catch(_e){}
+    e.tipo = ''; e.texto = '';
+    if(e.r && Array.isArray(r.avisos)) e.r.avisos = r.avisos;
+    if(el.getAttribute('data-usuario') === u && e.abierto){ el._lista = null; el.querySelector('.vj-cuerpo').innerHTML = _vjCuerpo(e, u); }
+    _vjPintarDe(u);
+  } finally { btn.disabled = false; }
+};
+window.nodoAvisoQuitar = async function(btn){
+  const u = _vjCaja(btn).getAttribute('data-usuario'), e = _vjDe(u), n = window.nodoNexo();
+  btn.disabled = true;
+  const r = await window.nodoNexoPedir('nexo_aviso_quitar_v1', { p_operador: (n && n.operador) || '', p_id: Number(btn.getAttribute('data-id')) });
+  if(!r || !r.ok){ btn.disabled = false; toast('No se pudo quitar. Probá de nuevo.', 'red'); return; }
+  if(e.r) e.r.avisos = r.avisos;
+  _vjPintarDe(u);
 };

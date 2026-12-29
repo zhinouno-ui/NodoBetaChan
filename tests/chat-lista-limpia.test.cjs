@@ -653,3 +653,38 @@ test('el historial antiguo sin identidad ya no se le cuenta al operador en la li
   assert.equal(c.nodo.textContent, '');
   assert.ok(!/historial|antiguo|identidad/i.test(c.nodo.textContent));
 });
+
+// Juan, 25/12: "Abiertos 3 · 5 sin leer" arriba y "No hay chats abiertos" abajo. La conversación estaba
+// cerrada y su solicitud de respaldo no: el contador pedía sin cerradas y la contaba, la lista no la mostraba.
+function conSolicitudDeRespaldo(pedidos, cerrada = true) {
+  const e = entornoLista();
+  CATALOGO[0].estado = cerrada ? 'CERRADO' : 'ABIERTO';
+  e.sb.V154P.solicitudes = e.sb.solicitudes = pedidos.map(([ID, fecha, chat]) => ({
+    ID, SOLICITUD_ID: ID, TIPO: 'SOPORTE', TIPO_SOLICITUD: 'SOPORTE', ESTADO: 'EN_REVISION', USUARIO: 'ana', FECHA: fecha, FECHA_CREACION: fecha,
+    MENSAJE_INICIAL: 'hola', metadata: { chat_estado: 'ABIERTO_PANEL', ...(chat ? { chat_id: chat } : {}) } }));
+  return e;
+}
+const deAna = (e, todas) => Array.from(e.sb.ticketsAgrupados(todas)).filter((t) => t.usuario === 'ana' && !t.cerrado).length;
+
+test('una conversación cerrada con su solicitud abierta no se cuenta ni se lista', async () => {
+  const e = conSolicitudDeRespaldo([[700, '2026-10-21T11:00:00.000Z', 'A']]);
+  try { await e.arrancar(); assert.equal(deAna(e, false), 0, 'el contador'); assert.equal(deAna(e, true), 0, 'la lista'); }
+  finally { CATALOGO[0].estado = 'ABIERTO'; }
+});
+
+test('si el jugador pidió algo después de cerrarse, el contador y la lista lo muestran', async () => {
+  const e = conSolicitudDeRespaldo([[701, '2026-10-21T13:00:00.000Z', null], [700, '2026-10-21T11:00:00.000Z', 'A']]);
+  try { await e.arrancar(); assert.equal(deAna(e, false), 1); assert.equal(deAna(e, true), 1); }
+  finally { CATALOGO[0].estado = 'ABIERTO'; }
+});
+
+test('con la conversación abierta, el contador y la lista la muestran una vez', async () => {
+  const e = conSolicitudDeRespaldo([[700, '2026-10-21T11:00:00.000Z', 'A']], false);
+  await e.arrancar(); assert.equal(deAna(e, false), 1); assert.equal(deAna(e, true), 1);
+});
+
+test('un pedido viejo ya atendido, con otro número que el de la conversación cerrada, tampoco se cuenta', async () => {
+  const e = conSolicitudDeRespaldo([[698, '2026-10-21T10:00:00.000Z', null]]);
+  try { await e.arrancar(); assert.equal(deAna(e, false), 0, 'el contador'); assert.equal(deAna(e, true), 0, 'la lista'); }
+  finally { CATALOGO[0].estado = 'ABIERTO'; }
+});

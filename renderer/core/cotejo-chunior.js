@@ -135,8 +135,11 @@
     return !m.length || m.indexOf("model-" + ruta) >= 0;
   }
   function _firmaLista(r){ return r ? r.pagina + "|" + r.filas.map(function(x){ return x.id || ""; }).join(",") : ""; }
+  function _enCambioDeTurno(){ return typeof window.nodoFaltaCambioTurno === "function" && window.nodoFaltaCambioTurno() > 0; }
   async function _abrirYLeer(url, ruta, paginaEsperada){
     for(var intento = 0; intento < 2; intento++){
+      // A las 06, 14 y 22 en punto Chunior cierra la sesión: abrir una lista en ese minuto la vuelve a cerrar.
+      if(_enCambioDeTurno()) return null;
       await window.chunior.navigate(url);
       var t0 = Date.now(), previa = null;
       while(Date.now() - t0 < 12000){
@@ -287,6 +290,7 @@
     if(!window.chunior || typeof supabaseClient === "undefined" || !_pc()) return { ok: false, motivo: "sin Chunior" };
     if(window.nodoArranqueHabilitado && !window.nodoArranqueHabilitado("historial")) return { ok: false, motivo: "NODO todavía está arrancando" };
     if(_ocupado()) return { ok: false, motivo: "hay una operación en curso" };
+    if(_enCambioDeTurno()) return { ok: false, motivo: "cambio de turno" };
     CORRIENDO = true;
     var empezo = Date.now(), desde = _desde(opts), resumen = { tablas: {}, creadas: 0, enlazadas: 0, dudas: 0, fallas: [] }, todoOk = true;
     try{

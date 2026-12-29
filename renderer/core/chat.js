@@ -178,6 +178,14 @@ function tomarImagenChatFile(){
   const file=document.getElementById("chatFile").files[0];
   if(file)leerImagenChat(file);
 }
+// El cuadro de respuesta: el texto y la foto son de la conversación abierta (ver chat/cuadro-respuesta.js).
+window.NodoCuadro=NodoCuadroRespuesta.crear({
+  doc:document,
+  achicar:file=>new Promise((bien,mal)=>comprimirImagenChat(file,bien,mal)),
+  subir:base64=>subirImagenPanelChat(base64),
+  avisar:(texto,tipo)=>{try{toast(texto,tipo);}catch(_e){}},
+  ajustar:caja=>window.nodoChatInputAjustar?.(caja)
+});
 function dataUrlToBlob(dataUrl){
   const parts = String(dataUrl||"").split(",");
   if(parts.length < 2) return null;
@@ -296,64 +304,36 @@ window._nodoVerImagenEnCartel = function(src){
   }
   modal.style.display = 'flex';
 };
-function leerImagenChat(file){
-  if(!file.type.startsWith("image/")){
-    alert("Pegá o adjuntá una imagen válida.");
-    return;
-  }
-
-  comprimirImagenChat(file, async base64 => {
-    chatImagenBase64 = base64;
-    window.chatImagenBase64 = base64;
-    window.chatImagenUrl = null;
-    chatImagenNombre = (file.name || "captura.jpg").replace(/\.[^.]+$/, ".jpg");
-    document.getElementById("chatPreviewImg").src = chatImagenBase64;
-    document.getElementById("chatPreview").classList.add("show");
-    // Subir al Storage — guardamos la promesa para que enviarChat pueda esperarla
-    window._chatImgUploadPromise = subirImagenPanelChat(base64).then(url => {
-      if(url){ window.chatImagenUrl = url; console.log('[img panel] URL lista:', url); }
-      return url;
-    });
+function leerImagenChat(file){ window.NodoCuadro.adjuntar(file); }
+function quitarImagenChat(){ window.NodoCuadro.soltar(); }
+// Con un cartel encima (Gasto de oficina, Aprobar) la imagen es para el cartel, no para el chat que quedó detrás.
+function chatCuadroALaVista(){
+  const cuadro=document.querySelector("#viewChat .chat-compose"),r=cuadro?.getBoundingClientRect?.();
+  if(!r||!r.width||!r.height)return false;
+  return [.2,.5,.8].some(x=>{
+    const arriba=document.elementFromPoint(r.left+r.width*x,r.top+r.height/2);
+    return !arriba||cuadro.contains(arriba)||!!arriba.closest?.("#toastStack");
   });
 }
-function quitarImagenChat(){
-  chatImagenBase64="";
-  chatImagenNombre="";
-  window.chatImagenBase64="";
-  window.chatImagenUrl=null;
-  window._chatImgUploadPromise=null;
-  document.getElementById("chatFile").value="";
-  document.getElementById("chatPreviewImg").src="";
-  document.getElementById("chatPreview").classList.remove("show");
-}
+// Pegar es un solo camino. Antes había dos, éste y uno en la tecla Ctrl+V, y cada foto se subía dos veces.
 document.addEventListener("paste",async e=>{
-  const chatView = document.getElementById("viewChat");
-  const inicioView = document.getElementById("viewInicio");
-  const visible = (chatView && !chatView.classList.contains("hidden")) || (inicioView && !inicioView.classList.contains("hidden") && document.body.classList.contains("nodo-chat-open")) || document.activeElement?.id === "chatInput" || document.activeElement?.id === "v15ChatInput";
-  if(!visible)return;
-  // intento 1: clipboardData (funciona en muchos contextos)
-  const items=[...(e.clipboardData?.items||[])];
-  const imgItem=items.find(it=>it.type?.startsWith("image/"));
-  if(imgItem){const file=imgItem.getAsFile();if(file){e.preventDefault();leerImagenChat(file);return;}}
-  // intento 2: Clipboard API (más robusto en Electron)
+  if(!chatCuadroALaVista())return;
+  const imagen=[...(e.clipboardData?.items||[])].find(it=>it.type?.startsWith("image/"))?.getAsFile();
+  if(imagen){e.preventDefault();leerImagenChat(imagen);return;}
+  if(e.clipboardData?.getData?.("text/plain"))return;
+  // Windows a veces no entrega la imagen con el pegado: se lee aparte, y vale sólo si sigue abierta la misma conversación.
+  const conversacion=window.NodoCuadro.abierta();
   try{
-    const clips=await navigator.clipboard.read();
-    for(const clip of clips){
-      const t=clip.types.find(x=>x.startsWith("image/"));
-      if(t){e.preventDefault();const blob=await clip.getType(t);leerImagenChat(new File([blob],"captura.jpg",{type:t}));return;}
+    for(const clip of await navigator.clipboard.read()){
+      const tipo=clip.types.find(x=>x.startsWith("image/"));
+      if(!tipo)continue;
+      const file=new File([await clip.getType(tipo)],"captura.jpg",{type:tipo});
+      if(NodoCuadroRespuesta.misma(window.NodoCuadro.abierta(),conversacion))leerImagenChat(file);
+      return;
     }
   }catch(_e){}
 });
-document.getElementById("chatInput")?.addEventListener("keydown",async e=>{
-  if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();enviarChat();return;}
-  if((e.key==="v"||e.key==="V")&&(e.ctrlKey||e.metaKey)){
-    try{
-      const clips=await navigator.clipboard.read();
-      for(const clip of clips){
-        const t=clip.types.find(x=>x.startsWith("image/"));
-        if(t){e.preventDefault();const blob=await clip.getType(t);leerImagenChat(new File([blob],"captura.jpg",{type:t}));return;}
-      }
-    }catch(_e){}
-  }
+document.getElementById("chatInput")?.addEventListener("keydown",e=>{
+  if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();enviarChat();}
 });
 

@@ -85,6 +85,16 @@ servidor. Buscarlos también por nombre: `typeof supabaseClient !== 'undefined' 
 ¿Continuar igual?", que deja pagar sin validar. Las pruebas pasaban porque le daban la conexión a mano.
 Prueba que lo agarra: `tests/retiro-cuenta-en-nodo-real.test.cjs`, que carga el módulo como NODO.
 
+### Botón nuevo en la barra de la izquierda
+
+La barra angosta no muestra el texto del botón: dibuja el ícono con `#navX::before{content:"\1F4F1"}` en
+`renderer/styles/base.css` (el emoji escrito como escape) y el globito sale del `aria-label`. Un `nav-btn` nuevo
+sin su regla `::before` queda como un cuadrado vacío.
+
+*Caso:* 📱 Celulares (21/12): salía como un cuadrado vacío y al lado otro (🔁 Enlace celulares), también vacío.
+Juan: "¿para qué tiene dos botones? ni siquiera se ven". Quedó uno solo, con ícono, y cambiar el enlace es con
+clic derecho.
+
 ## La prueba de un botón
 
 - No simular en la prueba lo que NODO no tiene. Si el contexto de la prueba define `prompt`, la

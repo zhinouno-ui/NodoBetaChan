@@ -3,7 +3,11 @@
 /* Retoques estéticos (CSS puro, nada operativo). */
 @media(min-width:1101px){
   /* Solicitudes y Chats compactos; más espacio para Billetera y para Fichas (destacada). */
-  .top-grid{ grid-template-columns: minmax(132px,.6fr) minmax(132px,.6fr) minmax(165px,1fr) minmax(235px,1.4fr)!important; }
+  .top-grid{ grid-template-columns: minmax(112px,.6fr) minmax(112px,.6fr) minmax(140px,1fr) minmax(215px,1.4fr)!important; }
+  /* Con el chat al costado, las dos columnas pedían más ancho del que había y "Solicitudes pendientes" quedaba
+     cortada detrás del chat (Juan, 25/12, pantalla de 1393). Se achican, y si no entran van una abajo de la otra. */
+  #viewInicio .inicio-grid{ grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))!important; }
+  #viewInicio .inicio-grid > *{ min-width:0; }
 }
 .stat-mini{ display:flex!important; align-items:center; gap:11px; padding:11px 13px!important; }
 .stat-mini .stat-mini-ico{ font-size:22px; line-height:1; opacity:.92; }

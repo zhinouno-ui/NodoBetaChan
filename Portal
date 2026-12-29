@@ -394,7 +394,8 @@ input.prellenado{background:rgba(58,208,127,.07);border-color:rgba(58,208,127,.4
 .guia-opciones a.whatsapp:hover{background:var(--green-soft)}
 .guia-opciones button.humano{border-color:var(--line-2);color:#c9ccd8}
 .guia-opciones button.volver{border-color:transparent;color:var(--muted);min-height:38px;padding:6px 14px;font-weight:600}
-.con-ficha .guia-opciones{margin-top:9px}
+.con-ficha .guia-opciones,.con-caso .guia-opciones{margin-top:9px}
+.pedido-det{margin-top:6px;padding-top:6px;border-top:1px solid rgba(0,0,0,.18);font-size:12.5px;line-height:1.45;opacity:.85}.pedido-det div+div{margin-top:3px}
 .guia-opciones button:focus-visible,.guia-opciones a:focus-visible,.chat-help-actions button:focus-visible,.guia-dato:focus-visible,.guia-enlaces button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 .guia-puntos{display:inline-flex;gap:5px;padding:12px 14px;background:var(--surface-2);border:1px solid var(--line-2);border-radius:14px;border-bottom-left-radius:5px}
 .guia-puntos i{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:guiaPunto 1s infinite ease-in-out}
@@ -437,6 +438,23 @@ input.prellenado{background:rgba(58,208,127,.07);border-color:rgba(58,208,127,.4
 .guia-enlaces button{background:none;border:0;color:var(--gold-2);font:inherit;font-size:13px;font-weight:700;padding:7px 2px;cursor:pointer}
 
 /* El dorso: lo que quedó pedido. */
+/* Avisos fijos de tu cajero: arriba de todas las pantallas hasta que se resuelven (Juan, 26/12). */
+.avisos{flex-shrink:0;background:#241c08;border-bottom:1px solid var(--gold-deep)}
+.aviso{padding:10px 14px}.aviso+.aviso{border-top:1px solid rgba(233,194,92,.22)}
+.aviso-fila{display:flex;align-items:center;gap:10px}
+.aviso-t{flex:1;min-width:0;border:0;background:none;color:var(--gold-2);font-size:14.5px;font-weight:900;line-height:1.3;text-align:left;padding:8px 0;cursor:pointer}
+.aviso-ir{flex-shrink:0;border:0;border-radius:10px;background:var(--gold);color:#1a1405;font-size:13.5px;font-weight:900;padding:11px 14px;min-height:42px;cursor:pointer}
+.aviso-ir[disabled]{opacity:.55}
+.aviso-x{margin:2px 0 6px;font-size:13.5px;line-height:1.45;color:#f0e7cf;overflow-wrap:anywhere}
+.av-boton{flex:none;align-self:center;border:1px solid var(--gold-deep);border-radius:10px;background:none;color:var(--gold-2);font:inherit;font-size:13px;font-weight:800;padding:9px 12px;min-height:44px;cursor:pointer}
+.av-hist{display:flex;justify-content:space-between;gap:12px;background:#12141b;border:1px solid #23262f;border-radius:12px;padding:10px 12px;margin-top:8px;font-size:13px;line-height:1.4}
+.av-hist small{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}.av-hist em{font-style:normal;font-weight:800;color:var(--muted);white-space:nowrap}
+.espera-carga{position:fixed;left:12px;right:12px;top:calc(10px + env(safe-area-inset-top,0px));z-index:9998;max-width:420px;margin:0 auto;background:#17171f;border:1px solid var(--gold-deep);border-radius:16px;padding:16px;box-shadow:0 18px 60px rgba(0,0,0,.65)}
+.espera-carga h4{margin:0 0 8px;font-size:17px;line-height:1.25}
+.espera-carga p{margin:0 0 10px;font-size:13.5px;line-height:1.45;color:#c9c9d2}
+.espera-carga dl{margin:0 0 12px;display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:14px}
+.espera-carga dt{color:var(--muted)}.espera-carga dd{margin:0;font-weight:800;word-break:break-word}
+.espera-carga .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}.espera-carga .btns.uno{grid-template-columns:1fr}.espera-carga .action-btn{margin:0;padding:13px 8px;font-size:14.5px}
 .guia-ticket{background:var(--surface);border:1px solid var(--gold-deep);border-radius:14px;overflow:hidden}
 .guia-ticket .tk-cab{background:rgba(233,194,92,.12);padding:11px 14px;border-bottom:1px dashed rgba(233,194,92,.35)}
 .guia-ticket .tk-cab b{display:block;font-size:14px;color:var(--gold-2)}
@@ -491,6 +509,7 @@ input.prellenado{background:rgba(58,208,127,.07);border-color:rgba(58,208,127,.4
   </div>
 
   <div id="connBanner" style="display:none"><span>⚠</span><span>Sin conexión · Reconectando...</span></div>
+  <div id="avisosBar" class="avisos hidden" role="region" aria-label="Avisos de tu cajero"></div>
 
   <div class="panel-body">
     <div id="screenHome"   class="screen"></div>
@@ -529,7 +548,7 @@ const PLATFORM_URL = "https://bet-300.pw";
 // Sello de versión a la vista. Sin esto no hay forma de saber si lo que se abrió es el portal
 // nuevo o la copia vieja que guardó el service worker en el teléfono. Se cambia a mano en cada
 // publicación, junto con la versión del sw.js.
-const PORTAL_VER="v2.1.21 · 15/11";
+const PORTAL_VER="v2.1.24 · 26/12";
 let sb=null;try{if(SUPABASE_ANON_KEY&&!SUPABASE_ANON_KEY.includes("PEGAR_"))sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY)}catch(e){console.warn(e)}
 
 const state={
@@ -612,7 +631,8 @@ function _borrar(claves){
 }
 function olvidarSolicitud(conChat){
   _borrar(CLAVES_SOLICITUD);
-  state.pendingTipo=""; state.pendingBilletera=""; state.solicitudId=""; state.solicitudStartedAt=0;
+  try{ if(typeof cerrarEsperaCarga==="function")cerrarEsperaCarga(); }catch(_e){}
+  state.pendingTipo=""; state.pendingBilletera=""; state.solicitudId=""; state.solicitudStartedAt=0; state._retiroPendienteValidacion=false;
   // Se terminó lo que estaba en curso: el asistente vuelve a ofrecer opciones (ver guiaPedidoEnCurso).
   try{ if(typeof guiaFinDePedido==="function")setTimeout(guiaFinDePedido,0); }catch(_e){}
   if(conChat !== false){
@@ -758,6 +778,7 @@ function showScreen(name){
   if(sc&&name!=="chat"){sc.scrollTop=0;sc.classList.remove("in");void sc.offsetWidth;sc.classList.add("in");}
   if(name==="chat"){state.chatLibre=true;clearUnread();setTimeout(scrollChat,30);}
   else state.chatLibre=false;
+  try{avisosPantalla();}catch(_e){}
 }
 function goHome(){renderHome();showScreen("home");}
 // ── ¿Puede operar? Lo dice el servidor, y ANTES de mostrar la cuenta ──────────
@@ -994,6 +1015,13 @@ function renderDatosAltaHtml(d){
   return '<div class="transfer-card"><div class="transfer-head"><div class="transfer-title">🔐 Tus datos para entrar</div></div>'
     +fila("Usuario",d.usuario)+fila("Clave",d.clave)+'</div>';
 }
+// Lo que el asistente le mandó al cajero, en la burbuja del jugador: el pedido arriba y los datos en letra chica.
+function pedidoPersonaHtml(html){
+  const ls=String(html||"").split(/<br>|\n/).map(l=>l.trim()).filter(Boolean);
+  if(!/^Pido hablar con mi cajero\.?$/.test(ls[0]||""))return "";
+  const datos=ls.filter(l=>l.startsWith("·")).map(l=>"<div>"+l.replace(/^·\s*([^:]{3,16}):/,"<b>$1:</b>")+"</div>").join("");
+  return ls.filter(l=>!l.startsWith("·")&&!/^Resumen del asistente:?$/.test(l)).join("<br>")+(datos?'<div class="pedido-det">'+datos+"</div>":"");
+}
 function addMsg(text,who="bot",imgUrl=null,meta=null){
   const wrap=document.createElement("div");
   who=["user","operator","bot","guide","system"].includes(who)?who:"system";
@@ -1015,7 +1043,9 @@ function addMsg(text,who="bot",imgUrl=null,meta=null){
       cuerpo=ls.slice(0,i).join("<br>").replace(/(<br>)+$/,"")+renderClaveNuevaHtml(clave)+ls.slice(i+1).join("<br>").replace(/^(<br>)+/,"");
     }
     else { const card=parseTransferCard(text); if(card) cuerpo=renderTransferCardHtml(card); }
+    try{claveCambioAnotar(text,meta?.created_at||meta?.fecha);}catch(_e){}
   }   // tarjeta solo en bot/sistema: el asistente muestra textos que escribió otro
+  else if(who==="user")cuerpo=pedidoPersonaHtml(cuerpo)||cuerpo;
   const actions=help.actions.map(action=>'<button type="button" onclick="guiaAbrirTarjeta(\''+action+'\')">'+(action==="inicio"?"Ver las opciones":"Revisar una transferencia enviada")+'</button>').join("");
   const labels={user:"Vos",operator:"Cajero",bot:"Asistente automático",guide:"Asistente automático",system:"Sistema"};
   const stamp=meta?.fecha||meta?.created_at;
@@ -1031,9 +1061,13 @@ function addMsg(text,who="bot",imgUrl=null,meta=null){
       if(typeof portalRegistrarGlobo==='function')portalRegistrarGlobo(meta,wrap);
     }
   }
-  if(who==="operator"&&!meta?.local&&typeof guiaCederAPersona==="function")guiaCederAPersona(stamp,text);
+  const crudo=String(meta?.mensaje??meta?.texto??text??"");   // sin escapar: lo que se cite se escapa al mostrarlo
+  if(who==="operator"&&!meta?.local&&typeof guiaCederAPersona==="function")guiaCederAPersona(stamp,crudo);
+  else if(who==="bot"&&!meta?.local&&/^\s*❌/.test(crudo)&&typeof guiaCasoLlego==="function")guiaCasoLlego(Date.parse(stamp||"")||_ahora(),crudo);
   return wrap;
 }
+// En un teléfono nuevo la charla vieja no es novedad: salía "Nuevo mensaje" con un rechazo de hace semanas (26/12).
+function mensajeViejo(m){const t=Date.parse((m&&(m.created_at||m.fecha))||"");return !!t&&Date.now()-t>86400000;}
 function incomingOperatorMsg(texto,imgUrl,m=null){
   texto=String(texto==null?"":texto);
   // ── Marca oculta de validación: el operador validó la cuenta desde el panel y manda
@@ -1049,7 +1083,7 @@ function incomingOperatorMsg(texto,imgUrl,m=null){
   const who=m?chatMessageRole(m):"operator";
   if(texto||imgUrl) addMsg(escMsg(texto),who,imgUrl||null,m);
   const fueraDelChat = state.screen!=="chat" || !$("widget")?.classList.contains("open");
-  if(fueraDelChat){ bumpUnread(); try{ showOperatorBubble(texto,imgUrl); }catch(_e){} }
+  if(fueraDelChat&&!mensajeViejo(m)){ bumpUnread(); try{ showOperatorBubble(texto,imgUrl); }catch(_e){} }
   if(_ingresarUser) mostrarBotonIngresar(_ingresarUser,_ingresarTel,undefined,_ingresarNueva);
 }
 // Botón "Ingresar" dentro del chat: aparece cuando el operador validó la cuenta (por la marca
@@ -1543,7 +1577,7 @@ function renderThreadMsg(m, notificar){
       if(texto||imgUrl) addMsg(escMsg(texto),who,imgUrl||null,m);
       if(notificar){
         const fuera=state.screen!=="chat"||!$("widget")?.classList.contains("open");
-        if(fuera){ bumpUnread(); try{ showOperatorBubble(texto,imgUrl); }catch(_e){} if(texto){ try{ notificarLocal("BET300 · "+(who==="operator"?"Cajero":who==="bot"?"Asistente":"Sistema"),sinAsteriscos(chatHelpMessage(texto,who).text).substring(0,100),"/","bet300-op"); }catch(_e){} } }
+        if(fuera&&!mensajeViejo(m)){ bumpUnread(); try{ showOperatorBubble(texto,imgUrl); }catch(_e){} if(texto){ try{ notificarLocal("BET300 · "+(who==="operator"?"Cajero":who==="bot"?"Asistente":"Sistema"),sinAsteriscos(chatHelpMessage(texto,who).text).substring(0,100),"/","bet300-op"); }catch(_e){} } }
       }
     }
     if(ing) mostrarBotonIngresar(ing,ingTel,!!notificar,ingNueva);
@@ -1931,6 +1965,7 @@ function bloquearNuevaSolicitud(tipo){
   return true;
 }
 function setPendiente(tipo,solicitudId,billetera){
+  guiaCaso=null;
   state.pendingTipo=tipo||state.pendingTipo||"SOLICITUD";
   if(billetera){
     state.pendingBilletera=String(billetera);
@@ -2102,6 +2137,8 @@ async function cargarResumenHistorial(){
       }
       // Una respuesta tardía de otra identidad no debe volver a pintarse ni llenar el cache.
       if(_historialClave()!==clave)return {ok:false,code:'CONTEXTO_CAMBIO',rows:[],rechazos_turno:{}};
+      const _srv=_tiempoServidor(data.observed_at);
+      if(Number.isFinite(_srv))_relojDesfase=_srv-Date.now();
       historialCache={clave,ts:Date.now(),data};
       historialSalud={estado:'respuesta_confirmada',contrato:data.contract,ultimoExito:new Date().toISOString(),ultimoError:null};
       return data;
@@ -2154,9 +2191,181 @@ function _estadoBadge(e, canceladaPor, registro){
   }
   const ok=["OK","APROBADA","ACREDITADA","PAGADA","COMPLETADA"].includes(u);
   const rech=["RECHAZADA","ERROR","ERROR_OPERATIVO"].includes(u);
+  // El cajero la hizo a mano y cerró el pedido con "rechazar": en rojo parecía que no la había hecho.
+  if(rech&&registro&&(casoDe(registro)||{}).c==="HECHO")return '<span style="font-size:11px;font-weight:800;color:#8b95a5">Cerrada por tu cajero</span>';
   const col=ok?"#22c55e":rech?"#ef4444":"#f5c518", txt=ok?"Confirmada":rech?"Rechazada":"En revisión";
   return '<span style="font-size:11px;font-weight:800;color:'+col+'">'+txt+'</span>';
 }
+// ── Por qué no salió ───────────────────────────────────────────────────────
+// Un solo lugar entiende el motivo de un rechazo: lo usan Estado, el historial, el aviso antes de reintentar, el
+// asistente y el resumen para el cajero. Al jugador le salía "Sin fichas para retirar (saldo ARS 0.00, confirmado x2)"
+// y no sabía ni qué pasó ni qué hacer (Juan, 26/12).
+// Un caso se reconoce sólo si el motivo lo dice con todas las letras. Si dice dos cosas a la vez, o ninguna conocida,
+// se muestra tal como lo escribió el cajero: no se adivina. Si es un caso conocido pero lo escribió a mano, van las dos
+// cosas. Probado contra los 5.102 rechazos del 11/11 al 26/12: reconoce 95 de cada 100.
+const CASO_TITULAR={dato_propio:"El titular que pusiste es el de nuestra cuenta, no el tuyo.",solo_numeros:"El titular tiene que ser un nombre y apellido, sin números.",
+  usuario_como_titular:"Pusiste tu usuario en lugar del titular.",reincidente:"Ese titular ya se había rechazado antes."};
+// Los que NODO pone con un toque, o escribe solo: ya están dichos en la explicación y no se repiten. Los avisos de 24 horas
+// pegados desde NODO además nombran a otro usuario o a su titular, y eso no se le muestra a nadie.
+const CASO_DE_NODO=/^(las fichas de tu usuario no alcanzan para ese monto\.?|el titular de la cuenta donde cobras no coincide\. escribinos por el chat\.?|la cuenta de cobro \(alias o cbu\) no es valida\. revisala y volve a pedir el retiro\.?|no nos llego tu transferencia\. revisa el comprobante y volve a intentar\.?|el comprobante no coincide con el monto o la cuenta\.?|comprobante repetido \/ ya usado\.?|los datos del titular no coinciden\. escribinos por el chat\.?)$|^retiro (cada )?24 hs:|^se puede retirar una vez cada 24 horas/;
+const CASO_ALERTA=/\b(retiro|cobro) hace \d|desde otro usuario|desde el usuario|habilitado nuevamente|retiro anterior:|en las ultimas 24/;
+const _casoMotivos=new Map();   // n° de pedido → motivo, cuando el historial no lo trae
+let _relojDesfase=0;            // cuánto le falta (o le sobra) al reloj del teléfono contra el del servidor
+function _ahora(){return Date.now()+_relojDesfase;}
+// La hora del servidor llega de tres formas ("…Z", "…+00:00", "2026-12-26 12:40:00+00"). Sin zona es UTC.
+function _tiempoServidor(v){
+  let s=String(v||"").trim().replace(" ","T");
+  if(/T.*[+-]\d{2}$/.test(s))s+=":00";else if(/T/.test(s)&&!/(z|[+-]\d{2}:?\d{2})$/i.test(s))s+="Z";
+  return Date.parse(s);
+}
+function _casoLlano(t){return String(t||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim();}
+// "5,000.06", "5.000,06", "0.00", "300.000": el último separador con una o dos cifras detrás es el de los centavos.
+function _casoNumero(t){
+  const s=String(t||"").replace(/[^\d.,]/g,"").replace(/[.,]+$/,"");
+  if(!/\d/.test(s))return null;
+  const m=s.match(/^(.*\d)[.,](\d{1,2})$/),n=m?Number(m[1].replace(/[.,]/g,"")+"."+m[2]):Number(s.replace(/[.,]/g,""));
+  return Number.isFinite(n)?n:null;
+}
+// Desde cuándo puede pedir otro. "mañana a las 08:06" lo escribieron el día del rechazo: leído al otro día sería
+// falso. La hora que vale es la única que cae dentro de las 24 horas siguientes al pedido.
+function _casoDesde(t,fecha){
+  const base=Date.parse(fecha||"");
+  if(!Number.isFinite(base))return null;
+  let m=t.match(/(?:habilitad[oa] nuevamente|puede|podes|podras)[^\d]{0,30}(\d{1,2})\/(\d{1,2})[^\d]{1,8}(\d{1,2}):(\d{2})/),d=null;
+  if(m){
+    const b=new Date(base);
+    d=new Date(b.getFullYear(),Number(m[2])-1,Number(m[1]),Number(m[3]),Number(m[4]));
+    if(d.getTime()<base-180*86400000)d.setFullYear(d.getFullYear()+1);   // pedido el 31/12, habilitado el 1/1
+  }else{
+    m=t.match(/(?:puede|podes|podras|podrias?|habilitad[oa]|se cumplen?|esperar)[^\d]{0,40}(\d{1,2})[:.](\d{2})(?!\d)/)||t.match(/(\d{1,2})[:.](\d{2})\s*(?:hs?\.?)?\s*(?:ya )?(?:puede|podes|podras|podria)/);
+    if(!m||Number(m[1])>23||Number(m[2])>59)return null;
+    d=new Date(base);d.setHours(Number(m[1]),Number(m[2]),0,0);
+    if(d.getTime()<=base)d.setDate(d.getDate()+1);
+  }
+  const ts=d.getTime();
+  return ts>base-3600000&&ts<base+48*3600000?ts:null;
+}
+function casoDe(r){
+  if(!r||guiaEstado(r)!=="rechazada"||!["CARGA","RETIRO"].includes(estadoNormalizado(r.tipo)))return null;
+  const retiro=estadoNormalizado(r.tipo)==="RETIRO",texto=String(r.motivo||_casoMotivos.get(String(r.solicitud_id||""))||"").trim(),t=_casoLlano(texto);
+  const k={c:"OTRO",retiro,texto,monto:Number(r.monto)||0,usuario:String(state.usuario||""),fichas:null,desde:null,regla:true,cita:!CASO_DE_NODO.test(t)&&!CASO_ALERTA.test(t)};
+  if(!t||/^(no pudimos procesar (tu solicitud|tu retiro|tu carga|el retiro ahora)\.?( escribinos por el chat y lo resolvemos\.?)?|(solicitud )?rechazad[ao]( desde (el )?panel| por el operador)?\.?)$/.test(t)){k.c="SIN_MOTIVO";return k;}
+  if(guiaTiene(CASO_TITULAR,t)||/^(el titular que pusiste|el titular tiene que ser|pusiste tu usuario|ya te rechazamos ese mismo titular)/.test(t)){k.c="TITULAR";k.dicho=CASO_TITULAR[t]||texto;return k;}
+  const son=[],si=(c,rx)=>{if(rx.test(t))son.push(c);};
+  if(retiro){
+    // Con número: es lo que NODO leyó en el casino.
+    const f=texto.match(/^Revisamos tu usuario \S+ y tiene ([\d.,]+) fichas?\b/i)||texto.match(/^Sin fichas para retirar \(saldo\s+(?:ARS\s*|\$\s*)?([\d.,]+)/i)||t.match(/\bpidio \$?\s*[\d.,]+ y tiene \$?\s*([\d.,]+)/);
+    const n=f?_casoNumero(f[1]):null;
+    if(n!==null){k.c="FICHAS";k.fichas=Math.floor(n);return k;}
+    si("FICHAS",/^las fichas de tu usuario no alcanzan|^sin (fichas|saldo)\b|\b(saldo|monto|fichas?|creditos?) insuficientes?\b|\bno (tenes|tienes|tiene|cuenta|contas|conta|dispone|hay|posee|alcanzan?)\b[^.]{0,45}\b(saldo|fichas?|creditos?|monto|cantidad)\b/);
+    if(CASO_ALERTA.test(t)||(/\b24\s*(h|hs|hrs|hr|horas?)\b/.test(t)
+      &&/\bno (pasaron|pasan|han pasado|paso|se cumplieron|se cumplio|podes|puede|puedes|podras)\b|\b(todavia|aun|cada 24|una vez|un retiro|ultimo retiro)\b|\bya (retiro|retiraste|realizo|realizaste|hizo|hiciste|cobro|cobraste|tiene|tenes|se hizo|se pago)\b|\b(tenes|tiene|tienes|hay|deben?) (que |de )?(esperar|pasar|aguardar)\b/.test(t)))son.push("H24");
+    si("CUENTA",/^la cuenta de cobro \(alias o cbu\) no es valida|\b(alias|cbu|cvu)\b[^.]{0,30}\b(invalid[oa]s?|incorrect[oa]s?|no (es valid[oa]|existe|funciona|figura|se entiende|anda|da))\b/);
+    si("TITULAR",/^el titular de la cuenta donde cobras no coincide/);
+    si("HECHO",/^\W*(ya )?(listo\b|((retiro|premio) )?(hech|realizad|enviad|pagad|abonad|transferid|retirad|efectuad)[oa]\b|(fue|esta|quedo|ha sido|se ha) (hech|enviad|abonad|pagad|realizad|transferid|retirad|list)[oa]\b|(se )?(te |le )?(lo |la )?(retiramos|pagamos|enviamos|transferimos|abonamos)\b|se (te |le )?(lo |la )?(envio|pago|abono|hizo el retiro|retiraron)\b)/);
+  }else{
+    si("SIN_VER",/\bno (nos |me |se )?(llego|ingreso|impacto|entro|acredito|reflejo|refleja)\b|\bno (figura|aparece|veo|vemos|se ve|encuentro|encontramos)\b[^.]{0,40}\b(transferencia|pago|plata|dinero|deposito|ingreso)\b/);
+    si("REPETIDO",/\bcomprobante (repetido|duplicado|usado|ya (fue )?usado)\b/);
+    si("DISTINTO",/^el comprobante no coincide con el monto o la cuenta|\bmonto no coincide\b|\bno coincide el monto\b/);
+    si("TITULAR",/^los datos del titular no coinciden|\btitular no coincide\b|\bno coincide el titular\b/);
+    if(!/\botr[oa] (usuario|cuenta)\b/.test(t))si("HECHO",/^\W*((hola|buenas|buen dia)\W+)*(ya )?(listo\W+(saldo |ya )?cargad|(tus )?(saldo |fichas? |carga )?((fue|fueron|esta|estan|quedo|ha sido) )?(te |le )?((fue|fueron) )?(cargad|acreditad)[oa]s?\b|(se )?(te |le )?(lo |la )?(cargo|cargue|cargamos|cargaron|acredito|acreditamos|acreditaron)\b)/);
+  }
+  if(son.length===1)k.c=son[0];
+  if(k.c==="H24")k.desde=_casoDesde(t,r.fecha);
+  // "Podés retirar luego de las 17:46": dice desde cuándo, no por qué. Se le dice sólo eso.
+  else if(retiro&&!son.length&&/\b(retirar|retiro|solicitar|solicitarlo|pedir|pedirlo)\b/.test(t)){
+    const d=_casoDesde(t,r.fecha);
+    if(d){k.c="H24";k.regla=false;k.desde=d;}
+  }
+  return k;
+}
+function casoYaPuede(k){return !!k.desde&&_ahora()>=k.desde;}
+function _casoCuando(ts){
+  const d=new Date(ts),h=new Date(_ahora()),p=n=>String(n).padStart(2,"0"),dia=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()).getTime();
+  const dif=Math.round((dia(d)-dia(h))/86400000);
+  return (dif===0?"hoy":dif===1?"mañana":dif===-1?"ayer":"el "+p(d.getDate())+"/"+p(d.getMonth()+1))+" a las "+p(d.getHours())+":"+p(d.getMinutes());
+}
+function _casoFichas(n){return Number(n).toLocaleString("es-AR")+(n===1?" ficha":" fichas");}
+function casoTitulo(k){
+  if(k.c==="HECHO")return k.retiro?"Tu cajero cerró este retiro":"Tu cajero cerró esta carga";
+  if(k.c==="H24")return casoYaPuede(k)?"Ya podés pedir tu retiro de nuevo":"Todavía no podés cobrar otro retiro";
+  return (k.retiro?"No pudimos pagar tu retiro":"No pudimos acreditar tu carga")+(k.monto?" de "+_money(k.monto):"");
+}
+// Qué pasó y qué puede hacer, en dos oraciones. Devuelve HTML con todo lo ajeno escapado.
+function casoTexto(k){
+  return _casoTexto(k)+(k.cita&&!k.dicho&&!["HECHO","OTRO","SIN_MOTIVO"].includes(k.c)&&k.fichas===null?"<br>Tu cajero escribió: “"+esc(k.texto)+"”.":"");
+}
+function _casoTexto(k){
+  const b=v=>"<b>"+esc(v)+"</b>",min=b(_money(_minRetiro())),cita="“"+esc(k.texto)+"”";
+  if(k.c==="FICHAS"){
+    const quien="Revisamos tu usuario "+b(k.usuario)+" y ";
+    if(k.fichas!==null&&k.fichas>=_minRetiro())return quien+"tenía "+b(_casoFichas(k.fichas))+": menos de lo que pediste. Podés pedir desde "+min+" hasta esa cantidad.";
+    return quien+(k.fichas===null?"las fichas no alcanzaban.":"tenía "+b(_casoFichas(k.fichas))+".")+" El retiro mínimo es de "+min+"."
+      +"<br>Si en el juego entraste con otro usuario, las fichas están en ese.";
+  }
+  if(k.c==="H24"&&!k.regla)return casoYaPuede(k)?"Ya llegó la hora que te dio tu cajero: podés pedirlo de nuevo.":"Podés pedirlo de nuevo desde "+b(_casoCuando(k.desde))+".";
+  if(k.c==="H24")return "Se puede cobrar un retiro cada 24 horas."+(casoYaPuede(k)?" Ya pasaron: podés pedirlo de nuevo."
+    :k.desde?" Podés pedir el próximo desde "+b(_casoCuando(k.desde))+".":" Podés pedir el próximo cuando se cumplan 24 horas del último que cobraste.");
+  if(k.c==="CUENTA")return "La cuenta donde querés cobrar no se pudo usar. Revisá el alias o CBU y volvé a pedir el retiro.";
+  if(k.c==="TITULAR")return k.dicho?esc(k.dicho)+(k.dicho===k.texto?"":" Poné el nombre y apellido tal como figura en el banco.")
+    :k.retiro?"El titular de la cuenta donde cobrás no coincidió. La cuenta tiene que estar a tu nombre."
+    :"El titular no coincidió con el de la transferencia. Poné el nombre y apellido de la cuenta desde la que salió la plata.";
+  if(k.c==="SIN_VER")return "Buscamos tu transferencia y no la encontramos en nuestra cuenta. Si ya la hiciste, mandá el comprobante y tu cajero la busca de nuevo.";
+  if(k.c==="REPETIDO")return "Ese comprobante ya se usó en otra carga. Si hiciste dos transferencias, mandá el de la segunda.";
+  if(k.c==="DISTINTO")return "El monto o la cuenta no coincidían con la transferencia. Mandá el comprobante y tu cajero lo revisa.";
+  if(k.c==="HECHO")return "Te dejó este mensaje: "+cita+". "+(k.retiro?"Fijate en la cuenta donde cobrás.":"Fijate tus fichas en el juego.");
+  if(k.c==="SIN_MOTIVO")return "Tu cajero no dejó escrito el motivo. Preguntale por el chat y te lo explica.";
+  return "Tu cajero escribió: "+cita;
+}
+// En un renglón: el historial, la notificación del teléfono y el cartel del chat.
+function casoCorto(k){
+  const min=_money(_minRetiro());
+  if(k.c==="FICHAS")return k.fichas===null?"Las fichas de tu usuario no alcanzaban. El mínimo es "+min+".":"Tu usuario tenía "+_casoFichas(k.fichas)+". El mínimo es "+min+".";
+  if(k.c==="H24")return (k.regla?"Se puede cobrar un retiro cada 24 horas.":"")+(k.desde&&!casoYaPuede(k)?(k.regla?" El próximo, ":"Podés pedirlo de nuevo ")+_casoCuando(k.desde)+".":k.regla?"":"Ya podés pedirlo de nuevo.");
+  return {CUENTA:"La cuenta de cobro no se pudo usar.",TITULAR:"El titular no coincidió.",SIN_VER:"No encontramos tu transferencia.",REPETIDO:"Ese comprobante ya se usó en otra carga.",
+    DISTINTO:"El monto o la cuenta no coincidían.",SIN_MOTIVO:"Sin motivo escrito. Preguntale a tu cajero."}[k.c]||k.texto;
+}
+// La última operación, si es un rechazo de las últimas 24 horas: es por lo que la persona entró.
+function casoReciente(rows){
+  const r=(rows||[]).find(x=>["CARGA","RETIRO"].includes(estadoNormalizado(x.tipo)));
+  return r&&guiaEstado(r)==="rechazada"&&_ahora()-new Date(r.fecha).getTime()<GUIA_RECIENTE_MS?r:null;
+}
+let _casoEstado=null;
+function casoTarjetaHtml(r){
+  const k=casoDe(r),listo=k.c==="H24"&&casoYaPuede(k),min=_minRetiro();
+  _casoEstado=r;
+  const bt=(t,f,clase)=>'<button class="action-btn'+(clase||"")+'" onclick="'+f+'">'+t+'</button>',dos=" secondary-btn",ayuda=t=>bt(t,"casoAyuda()");
+  let acciones;
+  if(k.c==="HECHO")acciones=ayuda("💬 Consultar")+bt("Inicio","goHome()",dos);
+  else if(k.retiro)acciones=k.c==="FICHAS"?ayuda("Ver qué puedo hacer")+(k.fichas!==null&&k.fichas<min?bt("💳 Cargar","goCarga()",dos):bt("Retirar otro monto","goRetiro()",dos))
+    :k.c==="H24"?(listo?bt("Pedir el retiro","goRetiro()")+bt("💬 Chat","goChat()",dos):ayuda("💬 Consultar")+bt("Inicio","goHome()",dos))
+    :k.c==="CUENTA"||k.c==="TITULAR"?bt("Corregir la cuenta","casoCorregir()")+bt("💬 Chat","goChat()",dos)
+    :ayuda("💬 Preguntar por qué")+bt("Nuevo retiro","goRetiro()",dos);
+  else acciones=k.c==="TITULAR"?bt("Pedirla de nuevo","goCarga()")+bt("💬 Chat","goChat()",dos):ayuda("Mandar comprobante")+bt("Nueva carga","goCarga()",dos);
+  return '<div class="estado-card'+(k.c==="HECHO"||listo?"":" bad")+'" data-caso="'+esc([r.solicitud_id||"",k.c,k.monto,listo].join("|"))+'"><div class="estado-ico">'+(k.c==="H24"?"🕐":k.c==="HECHO"?"📨":"⚠️")+'</div>'
+    +'<div class="estado-h">'+esc(casoTitulo(k))+'</div><div class="estado-tx">'+casoTexto(k)+'</div><div class="estado-actions">'+acciones+'</div></div>';
+}
+// Sin nada en curso, Estado decía "✅ No tenés solicitudes activas" encima de un retiro que le acababan de rechazar.
+function casoEnEstado(rows){
+  const s=$("screenEstado"),card=s&&state.screen==="estado"&&!tieneSolicitudPendiente()?s.querySelector(".estado-card"):null;
+  if(!card||card.classList.contains("ok")||card.classList.contains("pending")||["dni","cancelada"].includes(card.dataset.caso))return;
+  const r=casoReciente(rows);
+  if(!r){if(card.dataset.caso)renderEstado();return;}
+  const html=casoTarjetaHtml(r),clave=(html.match(/data-caso="([^"]*)"/)||[])[1];
+  if(esc(card.dataset.caso||"")!==clave)card.outerHTML=html;
+}
+function casoAyuda(){
+  const r=_casoEstado;
+  goChat();
+  if(!r||guiaOcupada||_enviando)return;
+  guiaDijo((estadoNormalizado(r.tipo)==="RETIRO"?"Sobre mi retiro":"Sobre mi carga")+(Number(r.monto)?" de "+_money(Number(r.monto)):""));
+  return guiaCorrer(()=>guiaExplicar(r));
+}
+async function casoCorregir(){
+  const p=await _consultarRetiroProtocolo(true);
+  return p&&p.mode==="beta"?corregirDatosRetiroDesdeEstado():goRetiro();
+}
+
 // ── Motivo del rechazo anterior, antes de volver a mandar ──────────────────
 // Si la operación anterior se rechazó DENTRO DEL MISMO TURNO, se lo mostramos arriba del
 // formulario. Sin esto la persona vuelve a mandar exactamente lo mismo y la vuelve a comer el
@@ -2179,9 +2388,11 @@ async function pintarRechazoPrevio(slotId,tipo){
   if(!resumen.ok || $(slotId)!==slot)return;
   const r=resumen.rechazos_turno[tipo];
   if(!r) return;
+  const k=casoDe(Object.assign({},r,{tipo,estado:"RECHAZADA"}));
+  if(k.c==="H24"&&casoYaPuede(k))return;   // ya puede: no hay nada que advertir
   slot.innerHTML='<div style="background:rgba(239,68,68,.09);border:1px solid rgba(239,68,68,.3);border-radius:14px;padding:12px 13px;margin-bottom:14px">'
-    +'<div style="font-size:13px;font-weight:800;color:#fca5a5;margin-bottom:5px">🚫 Tu '+(tipo==="RETIRO"?"retiro":"carga")+' anterior no se pudo procesar</div>'
-    +'<div style="font-size:12.5px;color:#e8c9c9;line-height:1.45">'+esc(r.motivo)+'</div>'
+    +'<div style="font-size:13px;font-weight:800;color:#fca5a5;margin-bottom:5px">'+(k.c==="HECHO"?"📨 "+esc(casoTitulo(k)):"🚫 "+(tipo==="RETIRO"?"Tu retiro anterior no se pudo pagar":"Tu carga anterior no se pudo acreditar"))+'</div>'
+    +'<div style="font-size:12.5px;color:#e8c9c9;line-height:1.45">'+casoTexto(k)+'</div>'
     +'<div style="font-size:11.5px;color:#8b8b97;margin-top:7px">'+esc(_fechaCorta(r.fecha))+' · '+_money(Number(r.monto)||0)+' · revisá esto antes de volver a enviar.</div>'
     +'</div>';
 }
@@ -2200,13 +2411,14 @@ async function pintarHistorialUsuario(){
   box.innerHTML='<div style="text-align:center;color:#8b95a5;font-size:12px;padding:10px">Cargando historial…</div>';
   const resumen=await cargarResumenHistorial();
   if($('histUsuario')!==box || resumen.code==='CONTEXTO_CAMBIO')return;
+  try{avisosHistorial();if(resumen.ok)casoEnEstado(resumen.rows);}catch(_e){}
   if(!resumen.ok){box.innerHTML='<div role="status" style="text-align:center;color:#fca5a5;font-size:12px;padding:12px">No pudimos actualizar el historial. Volvé a intentarlo.</div>';return;}
   const rows=resumen.rows;
   if(!rows.length){ box.innerHTML='<div style="text-align:center;color:#8b95a5;font-size:12px;padding:12px">Sin operaciones en los últimos 7 días.</div>'; return; }
   const filas=rows.map(function(r){
     const esRetiro=String(r.tipo||"").toUpperCase()==="RETIRO";
     const est=String(r.estado||"").toUpperCase();
-    const rech=["RECHAZADA","ERROR","ERROR_OPERATIVO"].includes(est);
+    const caso=["RECHAZADA","ERROR","ERROR_OPERATIVO"].includes(est)?casoDe(r):null,porque=caso&&(caso.c!=="SIN_MOTIVO"||String(r.motivo||"").trim())?casoCorto(caso):"";
     // A qué billetera transfirió y con qué titular. Estaba en la base desde siempre y el
     // historial no lo mostraba: sin eso, cinco cargas de $5.000 son cinco filas idénticas.
     const bil=String(r.billetera||"").trim(), tit=String(r.titular||"").trim();
@@ -2227,7 +2439,7 @@ async function pintarHistorialUsuario(){
       +   '<div><div style="font-weight:800;font-size:14px;color:#e8edf4">'+(esRetiro?"Retiro":"Carga")+'</div>'
       +   '<div style="font-size:11px;color:#8b95a5">'+esc(_fechaCorta(r.fecha))+'</div></div></div>'
       + '<div style="text-align:right"><div style="font-weight:900;font-size:15px;color:#e9c25c">'+_money(Number(r.monto)||0)+'</div>'+_estadoBadge(r.estado, r.cancelada_por,r)+'</div>'+detalle+_detalleRetiroHistorial(r)
-      + (rech && r.motivo ? '<div style="width:100%;font-size:11.5px;color:#fca5a5;background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.25);border-radius:8px;padding:6px 8px;margin-top:2px">🚫 '+esc(r.motivo)+'</div>' : '')
+      + (porque ? '<div style="width:100%;font-size:11.5px;'+(caso.c==="HECHO"?'color:#c9d3e0;background:rgba(255,255,255,.04);border:1px solid #2b3040':'color:#fca5a5;background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.25)')+';border-radius:8px;padding:6px 8px;margin-top:2px">'+(caso.c==="HECHO"?"📨 ":"🚫 ")+esc(porque)+'</div>' : '')
       + '</div>';
   }).join("");
   box.innerHTML='<div style="font-size:12px;font-weight:800;color:#8b95a5;text-transform:uppercase;letter-spacing:.4px;margin:16px 2px 4px">Últimos 7 días <span style="opacity:.55;font-weight:600;text-transform:none;letter-spacing:0">'+PORTAL_VER+'</span></div>'+filas;
@@ -2259,6 +2471,12 @@ function _avisoBilleteraSolicitud(){
     </div>`;
 }
 
+// Primera vez que cobra en esa cuenta. Decía "Verificando titularidad con el banco": no hay ningún banco, lo mira su cajero.
+function _retiroPrimeraVez(h,sub,tx){
+  if(h)h.textContent="Retiro en revisión";
+  if(sub)sub.textContent="Es la primera vez que cobrás en esta cuenta";
+  if(tx)tx.textContent="Tu cajero confirma que la cuenta esté a tu nombre y te lo paga. Te avisamos acá y por el chat.";
+}
 function renderEstado(){
 
   const s=$("screenEstado");
@@ -2294,7 +2512,10 @@ function renderEstado(){
     else setEstadoLive("Sin nº de solicitud para consultar");
     if(String(state.pendingTipo||"").toUpperCase()==="RETIRO") cargarProgresoRetiro().catch(()=>{});
   }else{
-    s.innerHTML=`<div class="screen-title">Estado</div>
+    // Lo que ya se leyó recién: si lo último fue un rechazo, no se muestra "sin solicitudes" para corregirlo un segundo después.
+    const leido=historialCache&&historialCache.clave===_historialClave()?casoReciente(historialCache.data.rows):null;
+    if(leido)s.innerHTML='<div class="screen-title">Estado</div>'+casoTarjetaHtml(leido)+'<div id="histUsuario"></div>';
+    else s.innerHTML=`<div class="screen-title">Estado</div>
       <div class="estado-card">
         <div class="estado-ico">✅</div>
         <div class="estado-h">No tenés solicitudes activas</div>
@@ -2308,11 +2529,10 @@ function renderEstado(){
   }
   if(String(state.pendingTipo||"").toUpperCase()==="RETIRO"&&state._retiroPendienteValidacion){
     const h=s.querySelector(".estado-h"),sub=s.querySelector(".estado-sub"),tx=s.querySelector(".estado-tx");
-    if(h)h.textContent="Verificando titularidad con el banco";
-    if(sub)sub.textContent="Verificación por única vez para esta cuenta";
-    if(tx)tx.textContent="Estamos confirmando que la cuenta donde cobrás esté a tu nombre. Puede demorar unos minutos; te avisamos por acá cuando termine.";
+    _retiroPrimeraVez(h,sub,tx);
   }
   pintarHistorialUsuario();
+  try{avisosHistorial();}catch(_e){}
   startHistPoll();
   // El teléfono puede estar desactualizado en los dos sentidos: creer que no hay nada cuando
   // el operador reabrió una, o creer que hay una que ya se resolvió. Se le pregunta al servidor
@@ -2330,6 +2550,7 @@ function limpiarPendienteAprobado(obs){
   estadoFinalNotificado=true;
   stopEstadoPoll();   // el chat se sigue leyendo (ver cancelar)
   const tipoFinal=state.pendingTipo||"CARGA";
+  guiaCaso=null;   // se resolvió: el asistente deja de ofrecer explicar el rechazo de antes
   olvidarSolicitud(true); state.shownTexts=new Set();
   const esRetiro=tipoFinal==="RETIRO";
   if(!esRetiro){ try{ localStorage.setItem("bet300_bono_usado","1"); }catch(_e){} } // 1ª carga acreditada → el bono de ingreso ya se usó → la tarjeta del bono desaparece
@@ -2370,23 +2591,23 @@ async function consultarEstadoSolicitud(mostrarMensaje=true){
   });
   if(res.error){if(mostrarMensaje)toast("No pude consultar el estado ahora.");return null;}
   const d=normalize(res.data)||res.data||{};
+  const _estadoAhora=estadoNormalizado(d.estado||d.status||d.estado_solicitud);
   if(String(state.pendingTipo||"").toUpperCase()==="RETIRO"){
     try{
       const protocolo=await _consultarRetiroProtocolo(false),ultima=protocolo&&protocolo.ultima_solicitud;
       if(protocolo.mode==="beta"&&ultima&&String(ultima.id)===String(sid)){
-        state._retiroPendienteValidacion=String(ultima.estado_validacion||"").toUpperCase()==="PENDIENTE";
+        // La marca queda en PENDIENTE para siempre si el retiro se rechaza antes: sólo vale con el retiro abierto.
+        state._retiroPendienteValidacion=d.ok!==false&&!esEstadoFinalRechazado(_estadoAhora)&&!esEstadoFinalAprobado(_estadoAhora)&&String(ultima.estado_validacion||"").toUpperCase()==="PENDIENTE";
         state._retiroDniRechazado=String(ultima.codigo||"").toUpperCase()==="DNI_MISMATCH";
         if(state._retiroPendienteValidacion){
-          const box=$("screenEstado"),h=box&&box.querySelector(".estado-h"),sub=box&&box.querySelector(".estado-sub"),tx=box&&box.querySelector(".estado-tx");
-          if(h)h.textContent="Verificando titularidad con el banco";
-          if(sub)sub.textContent="Verificación por única vez para esta cuenta";
-          if(tx)tx.textContent="Estamos confirmando que la cuenta donde cobrás esté a tu nombre. Puede demorar unos minutos; te avisamos por acá cuando termine.";
+          const box=$("screenEstado");
+          if(box)_retiroPrimeraVez(box.querySelector(".estado-h"),box.querySelector(".estado-sub"),box.querySelector(".estado-tx"));
         }
       }
     }catch(_e){}
   }
   if(d.ok===false){setEstadoLive("⏳ En verificación");return "PENDIENTE";}
-  const estado=estadoNormalizado(d.estado||d.status||d.estado_solicitud);
+  const estado=_estadoAhora;
   // Motivo del rechazo: la RPC landing_estado_solicitud_segura lo devuelve en `mensaje` cuando el
   // estado es final-rechazado (lo carga el operador al rechazar y queda en landing_solicitudes.metadata).
   // Ignoramos el "OK" que la RPC devuelve en los casos normales (no es un motivo).
@@ -2406,25 +2627,29 @@ async function consultarEstadoSolicitud(mostrarMensaje=true){
     rechazadoStreak=0;
     const eraRetiro = String(state.pendingTipo||"").toUpperCase()==="RETIRO";
     const esRechazoDni=eraRetiro&&(state._retiroDniRechazado||/DNI_MISMATCH|DNI[^<]{0,40}no coincide|titularidad[^<]{0,40}no pudo confirm/i.test(obs));
+    // La fila como la va a traer el historial, para explicarla ya: el motivo y el monto se completan con esa lectura.
+    const _cd=state._cargaDatos||{},desde=Number(state.solicitudStartedAt)||Date.now();
+    const fila={tipo:eraRetiro?"RETIRO":"CARGA",estado:"RECHAZADA",motivo:obs,monto:!eraRetiro&&_cd.id===String(sid)?_cd.monto:0,fecha:new Date(desde).toISOString(),solicitud_id:sid};
+    if(obs)_casoMotivos.set(String(sid),obs);
     olvidarSolicitud(false);
     // Retiro rechazado/cancelado por el operador → no se efectuó → liberar el cooldown de 24h.
     if(eraRetiro){ try{localStorage.removeItem(_retiroKey());}catch(_e){} }
     const s=$("screenEstado");
-    if(s)s.innerHTML=`<div class="screen-title">Estado</div>
-      <div class="estado-card bad">
-        <div class="estado-ico">⚠️</div>
-        <div class="estado-h">Tu solicitud no pudo procesarse</div>
-        ${obs?`<div class="estado-tx">${escMsg(obs)}</div>`:`<div class="estado-tx">Escribinos por el chat y tu cajero te ayuda.</div>`}
-        <div class="estado-actions"><button class="action-btn" onclick="goChat()">💬 Consultar</button>${eraRetiro?'<button class="action-btn secondary-btn" onclick="goRetiro()">Nuevo retiro</button>':'<button class="action-btn secondary-btn" onclick="goCarga()">Nueva carga</button>'}</div>
-      </div>`;
+    // CANCELADA no es un rechazo: la bajó su cajero (o él desde otro teléfono).
+    if(s)s.innerHTML='<div class="screen-title">Estado</div>'+(estado==="CANCELADA"
+      ?`<div class="estado-card bad" data-caso="cancelada"><div class="estado-ico">⚠️</div><div class="estado-h">${eraRetiro?"Tu retiro quedó cancelado":"Tu carga quedó cancelada"}</div><div class="estado-tx">${obs?escMsg(obs):"Si no fuiste vos, escribinos por el chat y tu cajero te ayuda."}</div>
+        <div class="estado-actions"><button class="action-btn" onclick="goChat()">💬 Consultar</button>${eraRetiro?'<button class="action-btn secondary-btn" onclick="goRetiro()">Nuevo retiro</button>':'<button class="action-btn secondary-btn" onclick="goCarga()">Nueva carga</button>'}</div></div>`
+      :casoTarjetaHtml(fila));
     if(esRechazoDni&&s){
-      const h=s.querySelector(".estado-h"),tx=s.querySelector(".estado-tx"),actions=s.querySelector(".estado-actions");
+      const h=s.querySelector(".estado-h"),tx=s.querySelector(".estado-tx"),actions=s.querySelector(".estado-actions"),tarjeta=s.querySelector(".estado-card");
+      if(tarjeta)tarjeta.dataset.caso="dni";
       if(h)h.textContent="No pudimos confirmar la titularidad";
       if(tx)tx.textContent="El DNI no coincidió con el titular de la cuenta. No se descontaron fichas. Revisá que la cuenta donde cobrás esté a tu nombre y corregí los datos de cobro.";
       if(actions)actions.innerHTML='<button class="action-btn" onclick="corregirDatosRetiroDesdeEstado()">Corregir datos de cobro</button><button class="action-btn secondary-btn" onclick="goChat()">Chat</button>';
     }
     try{ pintarHistorialUsuario(); }catch(_e){}   // el rechazo (con su motivo) ya figura en el historial
-    try{ notificarLocal("BET300 · Tu solicitud no pudo procesarse", obs || "Escribinos por el chat y tu cajero te ayuda.", "/", eraRetiro ? "bet300-retiro" : "bet300-acreditada"); }catch(_e){}
+    try{ notificarLocal("BET300 · Tu solicitud no pudo procesarse", (estado!=="CANCELADA"&&casoCorto(casoDe(fila))) || obs || "Escribinos por el chat y tu cajero te ayuda.", "/", eraRetiro ? "bet300-retiro" : "bet300-acreditada"); }catch(_e){}
+    try{ if(estado!=="CANCELADA")guiaCasoLlego(_ahora(),""); }catch(_e){}   // en el chat ofrece cómo seguir, aunque el aviso no llegue
     renderHome();
     if($("widget")?.classList.contains("open"))showScreen("estado");
     return estado;
@@ -2447,8 +2672,64 @@ async function consultarEstadoSolicitud(mostrarMensaje=true){
       }
     }catch(_e){}
   }
+  if(!_esRetiroPend)revisarEsperaCarga().catch(()=>{});
   setEstadoLive(estado==="EN_PROCESO"?(_esRetiroPend?"💸 Te estamos pagando por partes":"⏳ Acreditando tu carga"):"⏳ En verificación");
   return estado||"PENDIENTE";
+}
+
+// ── "Tu cajero todavía no ve la transferencia" (Juan, 24/12) ────────────────────────────────
+// Antes, si el cajero no veía la plata, rechazaba. Ahora le pregunta al jugador, que tiene 5 minutos para contestar
+// si ya la hizo. Se consulta con la misma vuelta del estado, desde los 110 s y cada 15 s. Si la oficina no lo usa
+// (activa:false) o el servidor no lo conoce, no se vuelve a preguntar en esta visita.
+let _esperaCarga={apagada:false,at:0,visto:""};
+async function _esperaCargaRpc(respuesta){
+  const id=solicitudIdValido();if(!id)return null;
+  const r=await rpc("landing_carga_espera_v1",{p_public_code:state.publicCode,p_usuario:state.usuario,p_solicitud_id:id,p_respuesta:respuesta||null});
+  if(r?.error){if(_esRpcInexistente(r.error,"landing_carga_espera_v1"))_esperaCarga.apagada=true;return null;}
+  const d=normalize(r.data)||r.data||null;
+  if(d&&d.activa===false)_esperaCarga.apagada=true;
+  return d;
+}
+async function revisarEsperaCarga(){
+  if(_esperaCarga.apagada||String(state.pendingTipo||"").toUpperCase()!=="CARGA")return;
+  const ahora=Date.now(),desde=Number(state.solicitudStartedAt)||0;
+  if(!desde||ahora-desde<110000||ahora-_esperaCarga.at<15000)return;
+  _esperaCarga.at=ahora;
+  const id=solicitudIdValido(),d=await _esperaCargaRpc();
+  if(!d||id!==solicitudIdValido())return;
+  if(!d.esperando){cerrarEsperaCarga();return;}
+  mostrarEsperaCarga(d.respuesta==="NO");
+}
+function cerrarEsperaCarga(){try{$("esperaCarga")?.remove();}catch(_e){}}
+function mostrarEsperaCarga(dijoNo){
+  const modo=dijoNo?"no":"pregunta",ya=$("esperaCarga");
+  if(ya&&ya.dataset.modo===modo)return;
+  cerrarEsperaCarga();
+  const id=String(solicitudIdValido()||""),b=state.billetera||{},c=state._cargaDatos&&state._cargaDatos.id===id?state._cargaDatos:{alias:b.alias||"",titular:b.titular||""};
+  const filas=[["Alias",c.alias],["A nombre de",c.titular],["Monto",c.monto?_money(c.monto):""]].filter(x=>x[1]);
+  const el=document.createElement("div");
+  el.id="esperaCarga";el.className="espera-carga";el.dataset.modo=modo;el.setAttribute("role","alertdialog");el.setAttribute("aria-label","Tu cajero todavía no ve la transferencia");
+  el.innerHTML="<h4>"+(dijoNo?"Hacela y avisanos":"Tu cajero todavía no ve la transferencia")+"</h4>"
+    +"<p>"+(dijoNo?"Cuando salga de tu cuenta, tocá el botón.":"¿Ya la hiciste? Revisá que haya salido a esta cuenta:")+"</p>"
+    +(filas.length?"<dl>"+filas.map(x=>"<dt>"+x[0]+"</dt><dd>"+esc(x[1])+"</dd>").join("")+"</dl>":"")
+    +'<div class="btns'+(dijoNo?" uno":"")+'"><button type="button" class="action-btn" onclick="responderEsperaCarga(\'YA\')">Ya la hice</button>'
+    +(dijoNo?"":'<button type="button" class="action-btn secondary-btn" onclick="responderEsperaCarga(\'NO\')">Todavía no la hice</button>')+"</div>";
+  document.body.appendChild(el);
+  if(!dijoNo&&_esperaCarga.visto!==id){
+    _esperaCarga.visto=id;haptic([30,40,30]);
+    try{notificarLocal("BET300 · ¿Ya hiciste la transferencia?","Tu cajero todavía no la ve. Entrá y contestale.","/","bet300-espera");}catch(_e){}
+  }
+}
+async function responderEsperaCarga(respuesta){
+  const el=$("esperaCarga");if(!el||el.dataset.enviando)return;
+  el.dataset.enviando="1";el.querySelectorAll("button").forEach(b=>{b.disabled=true;});
+  let d=null;try{d=await _esperaCargaRpc(respuesta);}catch(_e){}
+  if(!d||d.ok!==true){
+    delete el.dataset.enviando;el.querySelectorAll("button").forEach(b=>{b.disabled=false;});
+    return toast("No pudimos avisarle a tu cajero. Probá de nuevo.");
+  }
+  if(respuesta==="YA"||!d.esperando){cerrarEsperaCarga();toast("Listo, tu cajero la vuelve a buscar.");}
+  else mostrarEsperaCarga(true);
 }
 
 // Retiros parciales (punto 3): trae total/pagado/pagos y pinta la barra + la lista en el estado.
@@ -2746,7 +3027,12 @@ async function _sincronizarSolicitudActiva(){
   }
   const yaLaTenia = String(state.solicitudId||"") === String(d.solicitud_id);
   state.reabierta = !!d.reabierta;
-  if(!yaLaTenia) setPendiente(String(d.tipo||"CARGA"), String(d.solicitud_id), String(d.billetera||""));
+  if(!yaLaTenia){
+    setPendiente(String(d.tipo||"CARGA"), String(d.solicitud_id), String(d.billetera||""));
+    // La hora es la del pedido, no la de este teléfono: decía "Hace unos instantes" de una de ayer.
+    const desde=Date.parse(d.created_at||"");
+    if(desde&&desde<Date.now()){state.solicitudStartedAt=desde;try{localStorage.setItem("bet300_solicitud_started_at",String(desde));}catch(_e){}}
+  }
   return true;
 }
 
@@ -2990,6 +3276,186 @@ async function obtenerBilletera(){
 function billeteraPayloadPlano(){
   const b=state.billetera||{};
   return {billetera_id:b.id||b.billetera_id||null,billetera_nombre:b.nombre_visible||b.nombre||"",billetera_titular:b.titular||"",billetera_alias:b.alias||"",billetera_cbu:b.cbu||b.cvu||"",billetera_banco:inferirTipoBilletera(b)};
+}
+
+// ── Avisos fijos de tu cajero (Juan, 26/12) ─────────────────────────────────────────────────
+// Un mensaje en el chat se pierde: los operadores terminaban pidiendo capturas para saber qué veía el jugador.
+// El aviso queda arriba de todas las pantallas hasta que se resuelve, y se puede releer en Estado una semana.
+// En la misma consulta el Portal le cuenta a NODO qué pantalla está mostrando. Si la oficina no lo usa, se apaga.
+const _avisos={lista:[],apagado:false,desde:0,at:0,vuelo:false,abiertos:{},conocidos:null,contesta:0};
+const AVISO_TIPOS={
+  COMPROBANTE:{t:"Falta el comprobante",b:"Subirlo"},
+  TITULAR:{t:"Decinos quién transfirió",b:"Contestar"},NO_LLEGO:{t:"No encontramos tu transferencia",b:"Contestar"},
+  CLAVE:{t:"Tu clave nueva está en el chat",b:"Ver"},RETIRO:{t:"Sobre tu retiro",b:"Entendido"},TEXTO:{t:"Mensaje de tu cajero",b:"Entendido"}};
+function _avisoTipo(a){return AVISO_TIPOS[a&&a.tipo]||AVISO_TIPOS.TEXTO;}
+function _avisosAbiertos(){return _avisos.lista.filter(a=>a.abierto).slice(0,3);}
+function _portalAbierto(){return !!$("widget")?.classList.contains("open");}
+function _avisosVe(){
+  const p=tieneSolicitudPendiente(),c=state._cargaDatos||{},b=state.billetera||{},abierto=_portalAbierto();
+  const ve={pantalla:abierto?(state.screen||"home"):"casino",version:PORTAL_VER,equipo:_infoNavegador()};
+  if(abierto&&state.screen==="carga"&&$("screenCarga")?.querySelector(".transfer-card")){ve.cuenta=b.alias||b.cbu||"";ve.titular=b.titular||"";}
+  if(p){
+    ve.pedido=String(solicitudIdValido()||"");ve.tipo=String(state.pendingTipo||"");
+    if(c.monto&&c.id===ve.pedido)ve.monto=String(c.monto);
+    if(Number(state.solicitudStartedAt))ve.desde=new Date(Number(state.solicitudStartedAt)).toISOString();
+  }
+  if($("esperaCarga"))ve.cartel="ESPERA";
+  return ve;
+}
+async function avisosLeer(forzar,hecho){
+  if(_avisos.apagado||!state.usuario||!state.telefono||!state.publicCode||Date.now()<_avisos.desde)return false;
+  if(_avisos.vuelo||(!forzar&&Date.now()-_avisos.at<(_portalAbierto()?20000:60000)))return false;
+  _avisos.vuelo=true;_avisos.at=Date.now();
+  const quien=state.usuario+"|"+state.publicCode;
+  try{
+    const vistos=_portalAbierto()&&document.visibilityState==="visible"?_avisosAbiertos().filter(a=>!a.visto).map(a=>a.id):[];
+    const r=await rpc("landing_avisos_v1",{p_public_code:state.publicCode,p_usuario:state.usuario,p_telefono:state.telefono,p_ve:_avisosVe(),p_vistos:vistos.length?vistos:null,p_hecho:hecho||null});
+    if(quien!==state.usuario+"|"+state.publicCode)return false;
+    if(r.error){if(_esRpcInexistente(r.error,"landing_avisos_v1"))_avisos.apagado=true;return false;}
+    const d=normalize(r.data)||r.data||{};
+    if(d.ok!==true){_avisos.desde=Date.now()+300000;return false;}
+    if(d.activa===false){_avisos.apagado=true;return false;}
+    const antes=_avisos.conocidos;
+    // Entró desde otro teléfono: el inicio no sabía que ya tiene un pedido abierto.
+    if(!antes&&!tieneSolicitudPendiente()&&await _sincronizarSolicitudActiva()){
+      startEstadoPoll();if(state.screen==="home")renderHome();
+    }
+    // Usan dos cuentas y se turnan todo el tiempo: avisar cada cambio obligaba a todos a tocar un cartel (Juan, 26/12).
+    _avisos.lista=(Array.isArray(d.avisos)?d.avisos:[]).filter(a=>a.tipo!=="CUENTA");
+    _avisos.conocidos=new Set(_avisos.lista.map(a=>a.id));
+    const nuevos=_avisosAbiertos().filter(a=>!a.visto&&!(antes&&antes.has(a.id)));
+    nuevos.forEach(a=>{_avisos.abiertos[a.id]=true;});
+    if(nuevos.length){
+      haptic([30,40,30]);
+      if(!_portalAbierto()||document.visibilityState!=="visible"){
+        if(!_portalAbierto()){bumpUnread();showOperatorBubble(_avisoTipo(nuevos[0]).t+". "+nuevos[0].texto);}
+        try{notificarLocal("BET300 · "+_avisoTipo(nuevos[0]).t,nuevos[0].texto,"/","bet300-aviso");}catch(_e){}
+      }
+    }
+    avisosPintar();avisosHistorial();
+    return true;
+  }catch(_e){return false;}
+  finally{
+    _avisos.vuelo=false;
+    // Recién dibujados con el Portal a la vista: se avisa enseguida que los tiene adelante.
+    if(_portalAbierto()&&document.visibilityState==="visible"&&_avisosAbiertos().some(a=>!a.visto&&!a._dicho)){
+      _avisosAbiertos().forEach(a=>{a._dicho=true;});setTimeout(()=>avisosLeer(true),1200);
+    }
+  }
+}
+function avisosPintar(){
+  const bar=$("avisosBar");if(!bar)return;
+  const hay=state.usuario?_avisosAbiertos():[];
+  bar.classList.toggle("hidden",!hay.length);
+  const html=hay.map(a=>{
+    const k=_avisoTipo(a),abierto=!!_avisos.abiertos[a.id];
+    return '<div class="aviso"><div class="aviso-fila"><button type="button" class="aviso-t" aria-expanded="'+abierto+'" onclick="avisoVer('+Number(a.id)+')">'+esc(k.t)+(abierto?"":" ›")+'</button>'
+      +'<button type="button" class="aviso-ir" onclick="avisoHacer('+Number(a.id)+',this)">'+k.b+"</button></div>"
+      +(abierto?'<div class="aviso-x">'+escMsg(a.texto)+"</div>":"")+"</div>";
+  }).join("");
+  if(bar._html!==html){bar._html=html;bar.innerHTML=html;}
+}
+function avisoVer(id){_avisos.abiertos[id]=!_avisos.abiertos[id];avisosPintar();}
+// Al cambiar de pantalla quedan en un renglón, para no tapar lo que está haciendo.
+function avisosPantalla(){
+  if(!_avisos.lista.length)return;
+  _avisosAbiertos().forEach(a=>{if(a.visto||a._dicho)_avisos.abiertos[a.id]=false;});avisosPintar();
+}
+async function _avisoCerrar(id){
+  for(let i=0;i<20&&_avisos.vuelo;i++)await new Promise(r=>setTimeout(r,150));
+  const ok=await avisosLeer(true,id);
+  if(!ok)toast("No pudimos avisarle a tu cajero. Probá de nuevo.");
+  return ok;
+}
+async function avisoHacer(id,btn){
+  const a=_avisos.lista.find(x=>x.id===id);if(!a)return;
+  if(a.tipo==="COMPROBANTE"){goChat();try{$("composeFileInput").click();}catch(_e){}return;}
+  if(a.tipo==="TITULAR"||a.tipo==="NO_LLEGO"){
+    _avisos.contesta=id;goChat();
+    const i=$("freeInput");if(i){i.placeholder=a.tipo==="TITULAR"?"Nombre y apellido de quien transfirió":"Contale a tu cajero";try{i.focus();}catch(_e){}}
+    return;
+  }
+  if(btn)btn.disabled=true;
+  const ok=await _avisoCerrar(id);
+  if(!ok&&btn)btn.disabled=false;
+  if(ok&&a.tipo==="CLAVE")goChat();
+}
+// Mandó la imagen o la respuesta que se le pedía: el aviso se va solo.
+function avisosTrasMensaje(conImagen){
+  const a=_avisosAbiertos().find(x=>conImagen?(x.tipo==="COMPROBANTE"||x.tipo==="NO_LLEGO"):x.id===_avisos.contesta);
+  if(!a)return;
+  _avisos.contesta=0;const i=$("freeInput");if(i)i.placeholder="O escribí lo que quieras...";
+  _avisoCerrar(a.id);
+}
+function avisosHistorial(){
+  const s=$("screenEstado");if(!s||state.screen!=="estado")return;
+  const clave=claveFilaHtml(),hist=$("histUsuario");
+  let box=$("avisosHist");
+  if(!clave&&!_avisos.lista.length){if(box)box.remove();return;}
+  // Va antes de las operaciones de la semana: abajo de todo no lo veía nadie.
+  if(!box){box=document.createElement("div");box.id="avisosHist";if(hist)s.insertBefore(box,hist);else s.appendChild(box);}
+  const html='<div class="section-label" style="margin-top:18px">Avisos</div>'+clave+_avisos.lista.slice(0,8).map(a=>
+    '<div class="av-hist"><div><b>'+esc(_avisoTipo(a).t)+"</b><br>"+escMsg(a.texto)+"<small>"+esc(_fechaCorta(a.creado))+"</small></div><em>"+(a.abierto?"Pendiente":a.cerrado?"Listo":"Venció")+"</em></div>").join("");
+  if(box._html!==html){box._html=html;box.innerHTML=html;}
+}
+setInterval(()=>{
+  if(document.visibilityState!=="visible")return;
+  avisosLeer(false).catch(()=>{});
+},5000);
+
+// ── Cuándo cambió la clave ─────────────────────────────────────────────────
+// Juan, 26/12: "cambiaste tu clave hace tanto", y si no se la acuerda es la señal para cambiarla. Se anota en este
+// teléfono, por usuario, cuando llega el mensaje del cajero con la clave nueva y con la hora de ESE mensaje, que es la
+// del servidor. La clave no se guarda nunca. Sin un dato seguro no se dice ninguna fecha.
+const CLAVE_CAMBIO="bet300_clave_cambio_";
+function _claveUsuario(u){return String(u||"").trim().toLowerCase();}
+function claveCambioLeer(usuario){
+  try{
+    const u=_claveUsuario(usuario===undefined?state.usuario:usuario);
+    if(!u)return null;
+    const d=JSON.parse(localStorage.getItem(CLAVE_CAMBIO+u)||"null"),at=d&&typeof d==="object"?Number(d.at):NaN;
+    // Más de dos días en el futuro no es un reloj corrido: es un dato roto.
+    return Number.isFinite(at)&&at>=Date.UTC(2025,0,1)&&at<=_ahora()+2*86400000?{at,de:d.de==="ALTA"?"ALTA":"CAMBIO"}:null;
+  }catch(_e){return null;}
+}
+function _claveCambioGuardar(usuario,d){
+  const u=_claveUsuario(usuario);
+  if(!u)return;
+  try{localStorage.setItem(CLAVE_CAMBIO+u,JSON.stringify({at:d.at,de:d.de}));}catch(_e){}
+}
+// Los mensajes viejos se vuelven a dibujar cada vez que se abre el chat: manda siempre el más nuevo.
+function claveCambioAnotar(texto,fecha){
+  const at=_tiempoServidor(fecha),t=String(texto||"");
+  if(!Number.isFinite(at)||at<Date.UTC(2025,0,1))return;
+  const alta=!!datosAltaDelMensaje(t)||/creamos tu cuenta/i.test(t);
+  if(!claveDelMensaje(t)&&!datosAltaDelMensaje(t))return;
+  // La cuenta nueva trae su usuario escrito, y el chat todavía está a nombre del apodo: se anota al del mensaje.
+  const usuario=alta?(t.match(/Usuario:\s*\*?([A-Za-z0-9._ñÑáéíóúÁÉÍÓÚ-]{3,40})/i)||[])[1]||"":state.usuario,ya=claveCambioLeer(usuario);
+  if(!usuario||ya&&ya.at>=at)return;
+  _claveCambioGuardar(usuario,{at,de:alta?"ALTA":"CAMBIO"});
+  try{avisosHistorial();}catch(_e){}
+}
+function claveFecha(at){
+  const d=new Date(at),p=n=>String(n).padStart(2,"0"),otro=d.getFullYear()!==new Date(_ahora()).getFullYear();
+  return p(d.getDate())+"/"+p(d.getMonth()+1)+(otro?"/"+d.getFullYear():"")+" "+p(d.getHours())+":"+p(d.getMinutes());
+}
+// "" si el reloj del teléfono no sirve para contar (atrasado): ahí va sólo la fecha.
+function claveHace(at){
+  const ahora=_ahora(),dia=t=>{const d=new Date(t);return new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();};
+  if(at-ahora>120000)return "";
+  const n=Math.round((dia(ahora)-dia(at))/86400000);
+  return n<=0?"hoy":n===1?"ayer":n<14?"hace "+n+" días":n<60?"hace "+Math.floor(n/7)+" semanas":n<365?"hace "+Math.floor(n/30)+" meses":"hace más de un año";
+}
+function claveFrase(d){
+  const hace=claveHace(d.at);
+  return (d.de==="ALTA"?"Te dimos tu clave ":"Cambiaste tu clave ")+(hace||"el "+claveFecha(d.at));
+}
+function claveFilaHtml(){
+  if(!state.usuario||!state.telefono||state.nivelAcceso==="SOPORTE")return "";
+  const d=claveCambioLeer(),curso=claveEnCurso();
+  const t=curso?"Tu cajero está cambiando tu clave":d?claveFrase(d):"¿No te acordás tu clave?";
+  const s=curso?"Te llega la nueva por el chat.":d?claveFecha(d.at)+", por acá. ¿No te la acordás? Cambiala.":"Cambiala y te llega la nueva por el chat.";
+  return '<div class="av-hist"><div><b>🔑 '+esc(t)+"</b><small>"+esc(s)+"</small></div>"+(curso?"":'<button type="button" class="av-boton" onclick="goClave()">Cambiarla</button>')+"</div>";
 }
 
 // ── Cargar (pantalla) ──────────────────────────────────────────────────────
@@ -3438,6 +3904,7 @@ async function crearSolicitudCarga(usuario,monto,titular,conservarChat){
   // Se guarda el TITULAR de la cuenta, que es lo que la persona vio y reconoce. "SALVATIERRA X"
   // es como le decimos nosotros adentro y no le dice nada a nadie.
   setPendiente("CARGA",String(solicitudId),(bp&&bp.billetera_titular)||destino||"");
+  state._cargaDatos={id:String(solicitudId),monto:Number(monto),alias:bp.billetera_alias||bp.billetera_cbu||"",titular:bp.billetera_titular||""};
   _guardarTitularPrevio(titular);   // la próxima vez viene pre-rellenado
   return {ok:true,solicitudId:String(solicitudId)};
 }
@@ -3769,7 +4236,7 @@ async function enviarSolicitudRetiro(){
     setTimeout(()=>subscribePush(),1200);
     return;
   }
-  toast(r.estadoValidacion==="PENDIENTE"?"Retiro recibido · verificamos esta cuenta por única vez y te avisamos por el chat.":"Retiro enviado a revisión 🕓");haptic([20,30,20]);
+  toast("Retiro enviado a revisión 🕓");haptic([20,30,20]);
   renderHome();
   goEstado();
   startChatPoll();
@@ -3793,7 +4260,7 @@ function renderClave(){
       <button id="btnEnviarClave" class="action-btn" onclick="enviarSolicitudClave()">Usar esta clave</button>
       <button class="action-btn secondary-btn" style="margin-top:9px" onclick="state.claveCuentaNueva=false;goHome()">Ahora no, sigo con la que me mandaron</button>
     </div>`:`<div class="screen-title">Reiniciar clave</div>
-    <div class="screen-desc">Es la clave con la que entrás a jugar. Si dejás el campo vacío, te damos una clave nueva y te la mandamos por el chat.</div>
+    <div class="screen-desc">Es la clave con la que entrás a jugar. Si dejás el campo vacío, te damos una clave nueva y te la mandamos por el chat.${claveCambioLeer()?" <b>"+esc(claveFrase(claveCambioLeer()))+"</b> ("+esc(claveFecha(claveCambioLeer().at))+").":""}</div>
     <div class="user-chip">👤 ${esc(state.usuario)}</div>
     <div class="form-card">
       <label>Clave nueva (opcional)</label>
@@ -3932,6 +4399,7 @@ async function enviarMensajeSoporte(txt,imagenUrl=null,solicitudId=null){
 
 // Lo que el jugador acaba de mandar, con el número real del servidor para que el tilde lo encuentre.
 function mostrarMensajePropio(txt,imgUrl,result){
+  try{avisosTrasMensaje(!!imgUrl);}catch(_e){}
   const meta=result?.message_id?{id:String(result.message_id),tipo_emisor:'USUARIO',chat_id:result.chat_id}:null;
   // Si la lectura ya lo pintó antes de que volviera la respuesta del envío, no se dibuja otro.
   if(meta&&typeof portalMensajeClave==='function'&&portalChatGlobos.has(portalMensajeClave(meta)))return;
@@ -3985,7 +4453,7 @@ async function sendFreeMessage(){
 //  · Las opciones van abajo del último globo y al tocarlas desaparecen: lo elegido queda escrito.
 const GUIA_VERSION=2,GUIA_CLAVE="bet300_guia_v2";
 const GUIA_VIGENCIA_MS=12*60*60*1000,GUIA_PERSONA_AVISADA_MS=30*60*1000,GUIA_RECIENTE_MS=24*60*60*1000,GUIA_REPETIR_PEDIDO_MS=5*60*1000;
-const GUIA_SALUDO="<b>Hola 👋 Te atiende el asistente de BET300.</b><br>Es automático y contesta al toque. Resuelvo cargas, retiros y acceso a tu cuenta.<br>Si querés hablar con tu cajero, tenés el botón abajo de todo.";
+const GUIA_SALUDO="<b>Hola 👋 Te atiende el asistente de BET300.</b><br>Es automático: elegí qué necesitás y lo vemos. Para hablar con tu cajero, tocá el último botón.";
 // Lo que lee el operador. Está elegido a propósito: el bot del servidor (soporte_auto_mensaje_v1)
 // contesta solo si ve «rechaz», «no me llegó», «ya transferí», «no puedo entrar»… y se metería
 // encima de un pedido que ya va a una persona. La prueba corre estos textos contra sus reglas.
@@ -4001,37 +4469,64 @@ const GUIA_TEMAS={
   retiroSinPago:"un retiro sin cobrar",
   retiroAjeno:"un retiro que no reconozco",
   cuenta:"el acceso a mi cuenta",
-  noEntra:"no consigo entrar a mi cuenta"
+  noEntra:"no consigo entrar a mi cuenta",
+  bono:"un bono"
 };
 function guiaTextoPersona(tema){return "Pido hablar con mi cajero.\nTema: "+(tema||GUIA_TEMAS.consulta)+".";}
-// 13/11: al pasar con una persona se le decía al jugador "ya le mandé lo que hablamos" y al operador le
-// llegaba sólo el tema. Ahora viaja, en el mismo mensaje, lo que eligió y lo que el asistente encontró
-// en su cuenta. Las palabras están elegidas igual que GUIA_TEMAS: "no aprobada" y no la otra, porque el
-// bot del servidor contesta solo si la lee, y aparecería encima del pedido. La prueba las corre contra sus reglas.
-function guiaEstadoTxt(r){
-  const e=guiaEstado(r);
-  if(e==="hecha")return estadoNormalizado(r.tipo)==="RETIRO"?"pagado":"acreditada";
-  return e==="rechazada"?"no aprobada":e==="cancelada"?"cancelada":"en la fila";
-}
+// ── Lo que le llega al cajero ────────────────────────────────────────────────
+// Juan, 26/12: "nosotros jamás vimos las grandes explicaciones del chat… los resúmenes deben de estar bien
+// planteados". Le llegaba el camino de toques y dos operaciones sueltas, y en 7 de cada 10 pedidos sólo "una consulta".
+// Ahora va, con lo que dice el servidor: qué pasó, qué pide, qué hubo antes y qué se le explicó ya.
+// Las palabras están elegidas igual que GUIA_TEMAS: "no salió" y no la otra, porque el bot del servidor contesta solo
+// si la lee. Nunca se copia un texto escrito por otro. La prueba los corre contra sus reglas.
 const GUIA_TEMAS_DE_CARGA=["carga","noAparece","cargaCaida","monto","otraCuenta","sinComprobante"],GUIA_TEMAS_DE_RETIRO=["retiro","retiroSinPago","retiroAjeno"];
+const GUIA_PIDE={carga:"ayuda con una carga",noAparece:"que le acrediten la carga",cargaCaida:"que vean la carga de nuevo",monto:"corregir el monto",otraCuenta:"que busquen la transferencia en la otra cuenta",
+  sinComprobante:"que busquen la transferencia en la otra cuenta; no tiene el comprobante a mano",retiro:"ayuda con un retiro",retiroSinPago:"que vean su retiro",
+  retiroAjeno:"dice que ese retiro no es suyo: ver quién lo hizo",cuenta:"entrar a su cuenta",noEntra:"entrar a su cuenta: ya probó y sigue afuera",bono:"consultar por un bono"};
+const GUIA_EXPLICADO={FICHAS:"el mínimo y cómo ver con qué usuario entró al juego",H24:"que es uno cada 24 horas",CUENTA:"que revise el alias o CBU",TITULAR:"que el titular tiene que coincidir",
+  SIN_VER:"que mande el comprobante",REPETIDO:"que mande el otro comprobante",DISTINTO:"que mande el comprobante"};
 function guiaCamino(g,etiqueta){
   if(!etiqueta)return;
   g.camino=(g.camino||[]).filter(x=>x!==etiqueta).concat(etiqueta).slice(-4);
 }
-function guiaLineaOperacion(nombre,r){
-  return "· "+nombre+": "+_money(Number(r.monto)||0)+" · "+_fechaCorta(r.fecha)+" · "+guiaEstadoTxt(r)+(r.solicitud_id?" · pedido "+r.solicitud_id:"");
+// Un alias son palabras al azar: si justo trae una que despierta al bot, no va.
+function guiaSinDisparar(v){return /rechaz|demor|tarda|todavia|aun no|saldo|ya (te |le |se )?(carg|transf|tranf|pas|envi|depos|mand)/.test(_casoLlano(v))?"":String(v||"").trim();}
+function guiaCasoCajero(k){
+  if(k.c==="FICHAS")return k.fichas===null?"las fichas no alcanzaban":"tenía "+_casoFichas(k.fichas)+" y el mínimo es "+_money(_minRetiro());
+  if(k.c==="H24")return (k.regla?"cobró otro hace menos de 24 h":"un cajero le puso horario")+(k.desde?", puede "+(casoYaPuede(k)?"desde ahora":"desde "+_casoCuando(k.desde)):"");
+  return {CUENTA:"la cuenta de cobro no servía",TITULAR:"el titular no coincidía",SIN_VER:"no se encontró la transferencia",REPETIDO:"el comprobante era repetido",DISTINTO:"el monto o la cuenta no coincidían",
+    HECHO:"un cajero la cerró como hecha",SIN_MOTIVO:"sin motivo escrito"}[k.c]||"el motivo está en el pedido";
 }
-function guiaResumenPersona(tema,camino,rows,enCurso){
-  const lineas=[],clave=Object.keys(GUIA_TEMAS).find(k=>GUIA_TEMAS[k]===tema)||"";
-  const pasos=(camino||[]).filter(Boolean);
-  if(pasos.length>1)lineas.push("· Eligió: "+pasos.join(" › "));
-  if(rows){
-    const carga=guiaUltima(rows,"CARGA"),retiro=guiaUltima(rows,"RETIRO");
-    if(carga&&!GUIA_TEMAS_DE_RETIRO.includes(clave))lineas.push(guiaLineaOperacion("Última carga",carga));
-    if(retiro&&!GUIA_TEMAS_DE_CARGA.includes(clave))lineas.push(guiaLineaOperacion("Último retiro",retiro));
-  }
-  if(enCurso)lineas.push("· En curso: "+enCurso);
-  return lineas.length?"\nResumen del asistente:\n"+lineas.join("\n"):"";
+function guiaHecho(r){
+  const retiro=estadoNormalizado(r.tipo)==="RETIRO",est=guiaEstado(r),k=casoDe(r),cierre=_jsonDe(r.cierre),pagado=Number(r.pagado)||0;
+  const como=cierre&&typeof cierre==="object"?"cerrado por un cajero":est==="rechazada"?"no salió: "+guiaCasoCajero(k):est==="cancelada"?"se canceló"
+    :est==="hecha"?(retiro?"figura pagado":"figura acreditada"):retiro?(pagado>0?"en curso, van "+_money(pagado):"en revisión"):"en la fila";
+  const cuenta=guiaSinDisparar(guiaCuentaCorta(r.billetera)),titular=guiaSinDisparar(r.titular),sinCuenta=k&&(k.c==="FICHAS"||k.c==="H24");
+  return [(retiro?"retiro":"carga")+" de "+_money(Number(r.monto)||0)+" del "+_fechaCorta(r.fecha)+", "+como,
+    titular&&!sinCuenta?"titular "+titular:"",cuenta&&!sinCuenta?(retiro?"cobra en ":"transfirió a ")+cuenta:"",r.solicitud_id?"pedido "+r.solicitud_id:""].filter(Boolean).join(" · ");
+}
+function guiaUltimaHecha(rows,tipo,menos){return (rows||[]).find(x=>x!==menos&&estadoNormalizado(x.tipo)===tipo&&guiaEstado(x)==="hecha")||null;}
+function guiaAntes(rows,foco){
+  const c=guiaUltimaHecha(rows,"CARGA",foco),p=guiaUltimaHecha(rows,"RETIRO",foco),dato=x=>_money(Number(x.monto)||0)+" el "+_fechaCorta(x.fecha);
+  return !c&&!p?"ni cargas acreditadas ni retiros pagados en 7 días":[c?"última carga acreditada, "+dato(c):"sin cargas acreditadas en 7 días",p?"último retiro pagado, "+dato(p):"sin retiros pagados en 7 días"].join(" · ");
+}
+function guiaResumenPersona(tema,rows,x){
+  x=x||{};
+  const clave=Object.keys(GUIA_TEMAS).find(k=>GUIA_TEMAS[k]===tema)||"consulta",lista=rows||[],lineas=[];
+  const deRetiro=GUIA_TEMAS_DE_RETIRO.includes(clave),deCarga=GUIA_TEMAS_DE_CARGA.includes(clave)||clave==="bono",entrar=clave==="cuenta"||clave==="noEntra";
+  // "Ese retiro no es mío" es por uno que se pagó, no por el que le acaban de rechazar.
+  const foco=clave==="retiroAjeno"?(x.r&&guiaEstado(x.r)==="hecha"?x.r:guiaUltimaHecha(lista,"RETIRO")||guiaUltima(lista,"RETIRO")):(deRetiro||deCarga)&&x.r&&(estadoNormalizado(x.r.tipo)==="RETIRO")===deRetiro?x.r:deRetiro?guiaUltima(lista,"RETIRO"):deCarga?guiaUltima(lista,"CARGA"):null;
+  const k=foco&&casoDe(foco),hecha=foco&&(guiaEstado(foco)==="hecha"||(k&&k.c==="HECHO"));
+  if(foco)lineas.push("Qué pasó: "+guiaHecho(foco));
+  else if(rows&&(deRetiro||deCarga))lineas.push("Qué pasó: sin "+(deRetiro?"retiros":"cargas")+" en los últimos 7 días");
+  const pide=x.pide||(hecha&&clave==="retiroSinPago"?"no lo ve en su cuenta":hecha&&clave==="noAparece"?"no la ve en el juego":GUIA_PIDE[clave]);
+  if(pide)lineas.push("Pide: "+pide);
+  if(entrar){const c=claveCambioLeer();lineas.push("Clave: "+(c?(c.de==="ALTA"?"se la dieron el ":"la cambió por acá el ")+claveFecha(c.at):"sin cambios anotados en este teléfono"));}
+  if(rows&&k&&(k.c==="FICHAS"||k.c==="H24"))lineas.push("Antes: "+guiaAntes(lista,foco));
+  if(clave==="consulta"){const u=lista.find(r=>["CARGA","RETIRO"].includes(estadoNormalizado(r.tipo)));if(u)lineas.push("Lo último: "+guiaHecho(u));}
+  if(x.explicado)lineas.push("Ya le expliqué: "+x.explicado);
+  if(x.enCurso&&!(foco&&x.enCursoId&&String(foco.solicitud_id)===String(x.enCursoId)))lineas.push("En curso: "+x.enCurso);
+  return lineas.length?"\nResumen del asistente:\n· "+lineas.join("\n· "):"";
 }
 function guiaTextoComprobante(pedido){return "Comprobante de mi transferencia"+(pedido?" · pedido "+pedido:"")+".";}
 function guiaTextoMonto(real,pedido,id){return "Corrección de monto: el pedido decía "+_money(pedido)+" y transferí "+_money(real)+"."+(id?" Pedido "+id+".":"");}
@@ -4080,9 +4575,10 @@ const GUIA_EN_CURSO={CLAVE:"🔑 Tu cajero está cambiando tu clave. Te aviso po
   CARGA:"Tu cajero está revisando tu carga. Te aviso por acá apenas esté acreditada; no hace falta que hagas nada más.",
   RETIRO:"Tu cajero está con tu retiro. Te aviso por acá apenas te lo transfiera; no hace falta que hagas nada.",
   PEDIDO:"Tu cajero está con tu pedido. Te aviso por acá apenas esté; no hace falta que hagas nada."};
-// Sólo lo que no pisa al cajero: ver cómo va y, en una carga, subir el comprobante que necesita.
+// Sólo lo que no pisa al cajero: ver cómo va y, en una carga, decir que ya la hizo. El comprobante no se pide más
+// (Juan, 24/12): el cajero mira la billetera.
 function guiaOpcionesEnCurso(tipo){
-  if(tipo==="CARGA")return [{t:"📎 Subir el comprobante",hace:"comprobante"},{t:"¿Cómo va mi carga?",hace:"noAparecio"}];
+  if(tipo==="CARGA")return [{t:"✅ Ya la hice",hace:"yaLaHice"},{t:"¿Cómo va mi carga?",hace:"noAparecio"}];
   if(tipo==="RETIRO")return [{t:"¿Cómo va mi retiro?",hace:"retiroEstado"}];
   return [];
 }
@@ -4124,12 +4620,12 @@ const GUIA_RAMAS={
   inicio:{dice:()=>!guiaSinValidar()?(GUIA_EN_CURSO[guiaPedidoEnCurso()]||"¿Con qué te doy una mano?")
       :guiaYaPasoDatos()?"Tu mensaje le llegó a tu cajero: revisa tus datos y te escribe por acá. Apenas te habilite, te aparece el botón para entrar. No hace falta que hagas nada más."
       :"Tu cuenta todavía no está validada. Validala y después te ayudo con cargas y retiros.",
-    opciones:()=>!guiaSinValidar()?(guiaPedidoEnCurso()?guiaOpcionesEnCurso(guiaPedidoEnCurso()):[
+    opciones:()=>!guiaSinValidar()?(guiaPedidoEnCurso()?guiaOpcionesEnCurso(guiaPedidoEnCurso()):guiaOpcionCaso().concat([
     {t:"💰 Una carga",va:"carga"},
     {t:"🏧 Un retiro",va:"retiro"},
     {t:"🔑 Entrar a mi cuenta",va:"cuenta"},
     {t:"✍️ Otra cosa",hace:"otraCosa"}
-  ]):guiaYaPasoDatos()?[]:[
+  ])):guiaYaPasoDatos()?[]:[
     {t:"✅ Validar mi cuenta",hace:"validarCuenta"},
     {t:"🆕 Soy nuevo",hace:"registrarme"},
     {t:"🔑 No me acuerdo el usuario",hace:"olvideUsuario"}
@@ -4146,7 +4642,11 @@ const GUIA_RAMAS={
     {t:"Pedí y no me pagaron",hace:"retiroEstado",tema:"retiroSinPago"},
     {t:"¿Cuál fue mi último retiro?",hace:"ultimoRetiro"}
   ]},
-  cuenta:{tema:"cuenta",dice:()=>guiaFaltaIdentidad()?"¿Ya tenés usuario?":"¿Qué te pasa al entrar?",opciones:()=>guiaFaltaIdentidad()?[
+  cuenta:{tema:"cuenta",dice:()=>{
+    if(guiaFaltaIdentidad())return "¿Ya tenés usuario?";
+    const c=claveCambioLeer();
+    return (c?"<b>"+esc(claveFrase(c))+"</b> ("+esc(claveFecha(c.at))+"). ":"")+"¿Qué te pasa al entrar?";
+  },opciones:()=>guiaFaltaIdentidad()?[
     {t:"Ya tengo usuario",hace:"ingresar"},
     {t:"Soy nuevo, quiero registrarme",hace:"registrarme"},
     {t:"No me acuerdo el usuario",hace:"olvideUsuario"}
@@ -4196,6 +4696,7 @@ function guiaCargar(){
 function guiaOlvidar(){
   try{sessionStorage.removeItem(GUIA_CLAVE);}catch(_e){}
   guiaActual=null;guiaPintada=false;guiaOcupada=false;
+  guiaCaso=null;guiaCasoMirado=0;guiaHumanoAt=0;
   guiaQuitarAccion();
   document.querySelectorAll(".guide-local").forEach(el=>el.remove());
 }
@@ -4257,7 +4758,7 @@ function guiaFicha(html,lista=[],op={}){
   return box;
 }
 function guiaFallo(texto,reintento,op={}){
-  const lista=reintento?[{t:"Probar de nuevo",hace:reintento,sinEco:true}]:[];
+  const lista=reintento?[{t:"Probar de nuevo",hace:reintento,sinEco:true,pide:guiaCargar().pide||""}]:[];
   guiaPintarAccion('<div class="guia-error" role="alert">'+esc(texto)+'</div>'+guiaBotones(lista,op));
 }
 function guiaErrorFicha(texto,campo){
@@ -4284,6 +4785,8 @@ function guiaTocar(i){
   // Con una ficha enviándose no se puede salir: se perdería el ticket o el aviso de que falló.
   if(!o||guiaOcupada||_enviando)return;
   haptic(6);
+  if(guiaCaso)guiaCaso.visto=true;   // ya eligió: el cartel del rechazo no vuelve a ponerse solo
+  g.pide=o.pide||"";
   // El teclado del iPhone sólo se abre adentro del toque, no después de la pausa.
   if(o.hace==="otraCosa"){try{$("freeInput")?.focus();}catch(_e){}}
   if(o.tema){g.tema=GUIA_TEMAS[o.tema];guiaCamino(g,g.tema);}
@@ -4298,7 +4801,7 @@ function guiaIr(id){
   if(guiaSinValidar())id="inicio";
   const g=guiaCargar(),rama=GUIA_RAMAS[id];
   if(rama.identidad&&guiaFaltaIdentidad())return guiaPedirIdentidad(()=>guiaIr(id));
-  g.nodo=id;g.tema=rama.tema?GUIA_TEMAS[rama.tema]:"";g.ingreso=null;g.esperaTexto=false;
+  g.nodo=id;g.tema=rama.tema?GUIA_TEMAS[rama.tema]:"";g.ingreso=null;g.esperaTexto=false;g.caso=null;g.explicado="";
   if(id==="inicio")g.camino=[];else guiaCamino(g,g.tema);
   guiaDecir(typeof rama.dice==="function"?rama.dice():rama.dice);
   guiaOfrecer(rama.opciones(),{sinVolver:id==="inicio",sinPersona:id==="inicio"&&(guiaEsperandoValidacion()||!!guiaPedidoEnCurso())});
@@ -4309,6 +4812,8 @@ function guiaReponerMenu(){
   // Con algo en curso, ni el menú ni "Ver opciones": sólo lo que ese pedido necesita (ver guiaPedidoEnCurso).
   const enCurso=!guiaSinValidar()&&guiaPedidoEnCurso();
   if(enCurso)return guiaOfrecer(guiaOpcionesEnCurso(enCurso),{sinPersona:true,sinVolver:true});
+  const caso=guiaCasoFresco();
+  if(caso)return guiaOfrecerCaso(caso);
   if(g.humano)return guiaOfrecer([{t:"Ver opciones",va:"inicio"}],{sinPersona:true,sinVolver:true});
   const nodo=guiaSinValidar()?"inicio":g.nodo;
   guiaOfrecer(GUIA_RAMAS[nodo].opciones(),{sinVolver:nodo==="inicio"});
@@ -4360,6 +4865,9 @@ function guiaValidarCuenta(){
 // Nunca por encima de una persona: si contesta un operador, el menú se repliega a un solo botón.
 // Sólo si contesta AHORA: un mensaje viejo del historial no le saca el menú al que vuelve.
 function guiaCederAPersona(cuando,texto){
+  const ts=Date.parse(cuando||"")||_ahora(),aviso=/^\s*❌/.test(String(texto||""));
+  if(aviso)guiaCasoLlego(ts,texto);
+  else{guiaHumanoAt=Math.max(guiaHumanoAt,ts);if(guiaCaso&&ts>guiaCaso.at)guiaCaso.humano=true;}
   if(cuando&&Date.now()-new Date(cuando).getTime()>GUIA_PERSONA_AVISADA_MS)return;
   // El cajero contestó por la clave (hecha o no): deja de estar en curso. Un aviso de un cambio ANTERIOR
   // (más de 2 minutos antes de pedir este) no la cierra.
@@ -4367,7 +4875,8 @@ function guiaCederAPersona(cuando,texto){
   if(c&&/clave/i.test(String(texto||""))&&(!cuando||Date.parse(cuando)>=Number(c.at)-120000))claveEnCursoBorrar();
   const g=guiaCargar();
   g.pedido=null;
-  if(g.humano){guiaGuardar();return guiaFinDePedido();}
+  // El aviso de un rechazo lo manda NODO, no es una persona conversando: no se repliega el menú.
+  if(aviso||g.humano){guiaGuardar();return guiaFinDePedido();}
   g.humano=true;guiaGuardar();
   const accion=$("guiaAccion");
   if(accion&&!guiaOcupada&&!accion.classList.contains("con-ficha"))guiaReponerMenu();
@@ -4385,6 +4894,125 @@ function guiaAbrirTarjeta(action){
   guiaCargar().tema=GUIA_TEMAS.noAparece;
   guiaDijo("Revisar una transferencia");
   return guiaCorrer(guiaNoAparecio);
+}
+
+// ── Un rechazo, explicado y con salida ───────────────────────────────────────
+// Juan, 26/12: "el chat no intenta solucionar nada". Cuando NODO avisa un rechazo ("❌ …") el asistente trae la
+// operación del servidor y ofrece qué hacer desde acá. Si después escribe una persona, se corre.
+let guiaCaso=null,guiaCasoMirado=0,guiaHumanoAt=0;
+function guiaCasoLlego(at,texto){
+  if(at<=guiaCasoMirado||_ahora()-at>GUIA_RECIENTE_MS||guiaFaltaIdentidad()||guiaSinValidar())return;
+  guiaCasoMirado=at;
+  const quien=guiaIdentidadActual();
+  return cargarResumenHistorial().then(h=>{
+    const ahora=guiaIdentidadActual();
+    if(quien.usuario!==ahora.usuario||quien.ruta!==ahora.ruta)return;
+    if(!h||!h.ok){if(guiaCasoMirado===at)guiaCasoMirado=0;return;}
+    const r=casoReciente(h.rows);
+    if(!r)return;
+    // Los rechazos que hace NODO solo no dejaban el motivo en el historial: sale del mismo aviso.
+    const dicho=String(texto||"").replace(/^\s*❌\s*/,"").trim(),m=dicho.match(/Motivo:\s*([\s\S]+)$/i),motivo=(m?m[1]:dicho.replace(/^No pudimos (pagar|acreditar)[^\n]*\n?/i,"")).trim();
+    if(!String(r.motivo||"").trim()&&r.solicitud_id&&motivo&&at>=new Date(r.fecha).getTime()&&!_casoMotivos.has(String(r.solicitud_id)))_casoMotivos.set(String(r.solicitud_id),motivo);
+    const mismo=guiaCaso&&String(guiaCaso.r.solicitud_id)===String(r.solicitud_id);
+    guiaCaso={r,rows:h.rows,at:mismo?Math.max(at,guiaCaso.at):at,humano:guiaHumanoAt>at,visto:!!(mismo&&guiaCaso.visto)};
+    const accion=$("guiaAccion");
+    if(accion&&!guiaOcupada&&!accion.classList.contains("con-ficha"))guiaReponerMenu();
+  }).catch(()=>{});
+}
+function guiaCasoFresco(){
+  const c=guiaCaso;
+  return c&&!c.visto&&!c.humano&&_ahora()-c.at<GUIA_PERSONA_AVISADA_MS&&!guiaSinValidar()?c:null;
+}
+function guiaOpcionCaso(){
+  const c=guiaCaso;
+  if(!c||_ahora()-new Date(c.r.fecha).getTime()>GUIA_RECIENTE_MS)return [];
+  return [{t:estadoNormalizado(c.r.tipo)==="RETIRO"?"❗ Qué pasó con mi retiro":"❗ Qué pasó con mi carga",hace:"casoVer"}];
+}
+// De qué operación se está hablando: es la que viaja en el resumen si termina con una persona.
+function guiaTomarCaso(r,k){
+  const g=guiaCargar(),suyos=k.retiro?GUIA_TEMAS_DE_RETIRO:GUIA_TEMAS_DE_CARGA,tema=Object.keys(GUIA_TEMAS).find(x=>GUIA_TEMAS[x]===g.tema);
+  g.caso=r;g.explicado=GUIA_EXPLICADO[k.c]||"";
+  if(!suyos.includes(tema)||tema==="carga"||tema==="retiro")g.tema=GUIA_TEMAS[k.retiro?"retiroSinPago":"cargaCaida"];
+}
+function guiaTarjetaRetiro(r,k,rows){
+  const dato=(x,nada)=>x?_money(Number(x.monto)||0)+" · "+_fechaCorta(x.fecha):rows?nada+" en 7 días":"",hecho=k.c==="HECHO",filas=[["Pediste",_money(k.monto)],["Cuándo",_fechaCorta(r.fecha)]];
+  if(k.c==="FICHAS"){
+    filas.push(["Tu usuario con nosotros",k.usuario]);
+    if(k.fichas!==null)filas.push(["Fichas que tenía",k.fichas.toLocaleString("es-AR")]);
+    filas.push(["Última carga acreditada",dato(guiaUltimaHecha(rows,"CARGA",r),"Ninguna")]);
+  }
+  if(k.c==="FICHAS"||k.c==="H24")filas.push(["Último retiro pagado",dato(guiaUltimaHecha(rows,"RETIRO",r),"Ninguno")]);
+  if(k.c==="H24"&&k.desde)filas.push(["Podés pedir otro",casoYaPuede(k)?"Ahora":_casoCuando(k.desde)]);
+  if(k.c==="CUENTA"||k.c==="TITULAR"||hecho)filas.push(["Cobrás en",String(r.billetera||"").trim()],["A nombre de",String(r.titular||"").trim()]);
+  filas.push(["N° de pedido",r.solicitud_id?"#"+r.solicitud_id:""]);
+  return guiaTicket({titulo:hecho?"Tu retiro":"✕ Tu retiro",sub:casoCorto(k),estado:hecho?"Cerrado por tu cajero":"No se pagó",tono:hecho?"":"mal",filas});
+}
+function guiaCasoOpciones(k){
+  if(!k.retiro)return k.c==="HECHO"?[{t:"No la veo en el juego",hace:"persona",tema:"noAparece"}]:k.c==="TITULAR"?[{t:"💰 Pedirla de nuevo",hace:"fichaCarga"}]
+    :[{t:"📎 Mandar el comprobante",hace:"casoComprobante"},{t:"💰 Pedir la carga de nuevo",hace:"fichaCarga"}];
+  if(k.c==="FICHAS")return [{t:"👀 Ver mi usuario en el juego",hace:"verJuego"},{t:"En el juego tengo otro usuario",hace:"otroUsuario"},k.fichas!==null&&k.fichas<_minRetiro()?{t:"💰 Cargar fichas",hace:"fichaCarga"}:{t:"🏧 Retirar otro monto",hace:"retiroDeNuevo"}];
+  if(k.c==="H24"&&!casoYaPuede(k))return [{t:"Ese último retiro no es mío",hace:"persona",tema:"retiroAjeno"}];
+  if(k.c==="CUENTA"||k.c==="TITULAR")return [{t:"✏️ Corregir la cuenta y pedirlo de nuevo",hace:"retiroCorregir"}];
+  if(k.c==="HECHO")return [{t:"No lo veo en mi cuenta",hace:"persona",tema:"retiroSinPago"}];
+  return [{t:"🏧 Pedir el retiro de nuevo",hace:"retiroDeNuevo"}];
+}
+// Recién rechazado: el aviso del cajero ya está arriba, acá van los datos y qué hacer.
+function guiaOfrecerCaso(c){
+  const k=casoDe(c.r);
+  guiaTomarCaso(c.r,k);
+  guiaPintarAccion((k.retiro?guiaTarjetaRetiro(c.r,k,c.rows):guiaTarjetaCarga(c.r))+guiaBotones(guiaCasoOpciones(k)),"con-caso");
+}
+// Lo preguntó: qué pasó y qué puede hacer, los datos en un cartel y los botones.
+async function guiaExplicar(r,rows){
+  const k=casoDe(r);
+  if(!k)return guiaIr("inicio");
+  if(!k.retiro)return guiaVerCarga(r,true);
+  if(!rows){const h=await cargarResumenHistorial();rows=h&&h.ok?h.rows:null;}
+  guiaTomarCaso(r,k);
+  guiaDecir(casoTexto(k));
+  guiaFicha(guiaTarjetaRetiro(r,k,rows),guiaCasoOpciones(k));
+}
+function guiaRetiroDeNuevo(){
+  const k=casoDe(guiaCargar().caso);
+  return guiaFichaRetiro(!k?0:k.fichas!==null&&k.fichas>=_minRetiro()?Math.min(k.fichas,k.monto||k.fichas):k.c==="FICHAS"?0:k.monto);
+}
+async function guiaRetiroCorregir(){
+  const p=await _consultarRetiroProtocolo(true);
+  if(p&&p.mode==="beta"){p.cambiarCuenta=true;p.correccion=true;}
+  try{localStorage.removeItem(_retiroKey());}catch(_e){}
+  return guiaRetiroDeNuevo();
+}
+function guiaCasoComprobante(){
+  const r=guiaCargar().caso;
+  guiaDecir("Dale. Mandalo y tu cajero la busca de nuevo 👇");
+  return guiaFichaComprobante(r?r.solicitud_id:solicitudIdValido());
+}
+// Se cierra el cajero para que lo vea en el juego; al volver, las opciones siguen acá.
+function guiaVerJuego(){
+  if(guiaCaso)guiaCaso.visto=false;
+  guiaDecir("Tocá 👤 arriba a la derecha del juego: ahí dice tu usuario y tus créditos. Con nosotros tu usuario es <b>"+esc(state.usuario)+"</b>.");
+  const k=casoDe(guiaCargar().caso);
+  guiaOfrecer(k?guiaCasoOpciones(k).filter(o=>o.hace!=="verJuego"):[]);
+  toggleWidget(false);
+  toast("Tocá 👤 arriba a la derecha: ahí dice tu usuario y tus créditos. Para volver, tocá Cajero.");
+}
+// Las fichas están en otro usuario: es la causa más común de "no tengo fichas" y se resuelve con un dato.
+function guiaOtroUsuario(){
+  guiaDecir("¿Qué usuario te aparece en el juego? Escribilo tal cual 👇");
+  guiaFicha('<form class="guia-ficha" novalidate onsubmit="event.preventDefault();guiaEnviarOtroUsuario()"><label for="guiaUsuarioJuego">Usuario que dice en el juego</label>'
+    +'<input id="guiaUsuarioJuego" placeholder="Ej: usuario123" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="40">'
+    +'<div id="guiaError" class="guia-error" role="alert"></div><button type="submit" id="guiaEnviar" class="action-btn">Seguir</button></form>');
+}
+function guiaEnviarOtroUsuario(){
+  if(guiaOcupada||_enviando)return;
+  const v=String($("guiaUsuarioJuego")?.value||"").trim();
+  if(!/^[^\s<>]{3,40}$/.test(v))return guiaErrorFicha("Escribí el usuario tal como aparece en el juego, sin espacios.","guiaUsuarioJuego");
+  guiaDijo(v);
+  if(v.toLowerCase()===String(state.usuario||"").toLowerCase())return guiaCorrer(()=>{
+    guiaDecir("Es el mismo que tenés con nosotros. Entonces valen las fichas que ves ahí, en créditos: para retirar hacen falta "+esc(_money(_minRetiro()))+" o más.");
+    guiaOfrecer([{t:"Tengo más que eso",hace:"persona",tema:"retiroSinPago",pide:"dice que tiene "+_money(_minRetiro())+" o más en ese usuario: leer sus fichas de nuevo"},{t:"💰 Cargar fichas",hace:"fichaCarga"}]);
+  });
+  return guiaCorrer(()=>guiaPedirPersona({pide:"en el juego entra con el usuario "+v+": ver si las fichas están ahí"}));
 }
 
 // ── Lo que escribe a mano ────────────────────────────────────────────────────
@@ -4570,26 +5198,40 @@ async function guiaOlvideUsuario(){
 }
 
 // ── Una persona ──────────────────────────────────────────────────────────────
+// Siete de cada diez pedidos llegaban como "una consulta" y se contestaban menos (62 % contra 79 % de los que traen
+// tema). Un toque alcanza para que el cajero sepa qué mirar; el que no quiere elegir, lo pide igual.
+function guiaPreguntarTema(opcion){
+  if(opcion&&opcion.t&&opcion.sinEco&&opcion.hace==="persona"&&opcion.t!=="Probar de nuevo")guiaDijo(opcion.t);
+  guiaDecir("Dale. ¿Por qué tema es? Así tu cajero ya sabe qué mirar.");
+  guiaOfrecer([{t:"💰 Una carga",hace:"persona",tema:"carga"},{t:"🏧 Un retiro",hace:"persona",tema:"retiro"},{t:"🔑 Entrar a mi cuenta",hace:"persona",tema:"cuenta"},
+    {t:"🎁 Un bono",hace:"persona",tema:"bono"},{t:"✍️ Otra cosa",hace:"otraCosa"},{t:"Que me escriba igual",hace:"persona",igual:true}],{sinPersona:true});
+}
 async function guiaPedirPersona(opcion){
   const g=guiaCargar();
   if(guiaFaltaIdentidad())return guiaPedirIdentidad(guiaPedirPersona,"Para pasarte con tu cajero necesito tus datos 👇");
+  if(opcion&&opcion.igual)g.tema=GUIA_TEMAS.consulta;
+  if(!g.tema){
+    if(!guiaSinValidar())return guiaPreguntarTema(opcion);
+    g.tema=GUIA_TEMAS.cuenta;   // sin validar no hay otra cosa que ver
+  }
+  const pide=opcion&&opcion.pide||g.pide||"";
   // Lo que el sistema sabe de su cuenta. Si no se puede leer, el pedido sale igual, sin esa parte.
   let rows=null;
   try{const h=await cargarResumenHistorial();if(h&&h.ok)rows=h.rows||[];}catch(_e){}
   const pendiente=typeof tieneSolicitudPendiente==="function"&&tieneSolicitudPendiente()&&solicitudIdValido();
-  const resumen=guiaResumenPersona(g.tema,g.camino,rows,pendiente?String(state.pendingTipo||"pedido").toLowerCase()+" nº "+pendiente:"");
+  const resumen=guiaResumenPersona(g.tema,rows,{r:g.caso,pide,explicado:g.explicado,enCursoId:pendiente,enCurso:pendiente?String(state.pendingTipo||"pedido").toLowerCase()+" nº "+pendiente:""});
   const texto=guiaTextoPersona(g.tema)+resumen;
   if(guiaPedidoRepetido(texto)){
-    if(opcion?.t)guiaDijo(opcion.t);
+    if(opcion?.t&&opcion.sinEco)guiaDijo(opcion.t);
     guiaDecir("Tu pedido ya le llegó a tu cajero y lo está revisando. Si querés sumar algo, escribilo acá abajo.");
     return guiaOfrecer([],{sinPersona:true});
   }
   const r=await enviarMensajeSoporte(texto);
-  if(!r?.ok)return guiaFalloEnvio("persona");
+  if(!r?.ok){g.pide=pide;return guiaFalloEnvio("persona");}
   mostrarMensajePropio(texto,null,r);
-  g.personaAt=Date.now();g.fallos=0;g.pedido={texto,chat:String(state.chatId||""),at:Date.now()};guiaGuardar();
+  g.personaAt=Date.now();g.fallos=0;g.pide="";g.pedido={texto,chat:String(state.chatId||""),at:Date.now()};guiaGuardar();
   // Sólo se le dice que el operador ya lo sabe si de verdad viajó algo más que el tema.
-  guiaDecir(resumen?"Te paso con tu cajero. <b>Ya le mandé lo que hablamos</b>, no tenés que explicar de nuevo. Te contesta por acá mismo."
+  guiaDecir(resumen?"Te paso con tu cajero. <b>Ya le mandé esos datos</b>: no tenés que explicar de nuevo. Te contesta por acá."
     :"Te paso con tu cajero. Te contesta por acá mismo.");
   guiaOfrecer([],{sinPersona:true});
 }
@@ -4623,11 +5265,10 @@ const GUIA_CARGA_CAB={pendiente:["⏳ Tu carga","La subiste y está en la fila."
   rechazada:["✕ Tu carga","No se pudo acreditar.","Rechazada","mal"],
   cancelada:["Tu carga","Quedó cancelada.","Cancelada","mal"]};
 function guiaTarjetaCarga(r){
-  const est=guiaEstado(r),cab=GUIA_CARGA_CAB[est]||GUIA_CARGA_CAB.pendiente;
-  const motivo=String(r.motivo||"").trim();
+  const est=guiaEstado(r),k=casoDe(r),cab=k&&k.c==="HECHO"?["Tu carga","","Cerrada por tu cajero",""]:GUIA_CARGA_CAB[est]||GUIA_CARGA_CAB.pendiente;
   // Una carga del mostrador no la transfirió él: la billetera es nuestra, no "transferiste a".
   const mostrador=String(r.origen||"").toUpperCase()==="MOSTRADOR";
-  return guiaTicket({titulo:cab[0],sub:est==="rechazada"&&motivo?"Motivo: "+motivo:cab[1],estado:cab[2],tono:cab[3],
+  return guiaTicket({titulo:cab[0],sub:k&&k.c!=="SIN_MOTIVO"?casoCorto(k):cab[1],estado:cab[2],tono:cab[3],
     filas:[["Monto",_money(Number(r.monto)||0)],
       ["Cuándo",_fechaCorta(r.fecha)],
       [mostrador?"Te la cargamos de":"Transferiste a",String(r.billetera||"").trim()],
@@ -4661,11 +5302,14 @@ function guiaCargaElegida(){
 function guiaVerCarga(r,elegida){
   const estado=r&&guiaEstado(r);
   if(estado==="pendiente"){
-    guiaDecir("Mandá el comprobante para que tu cajero revise la carga.");
-    return guiaFichaComprobante(r.solicitud_id,[{t:"Sigo esperando",hace:"gracias"}],guiaTarjetaCarga(r));
+    guiaDecir("Tu cajero la está buscando. Te aviso por acá apenas esté acreditada.");
+    return guiaFicha(guiaTarjetaCarga(r),[{t:"✅ Ya la hice",hace:"yaLaHice"},{t:"Sigo esperando",hace:"gracias"}]);
   }
   if(estado==="rechazada"&&(elegida||guiaReciente(r))){
-    guiaDecir("Si ya transferiste, mandá el comprobante para que tu cajero revise la carga.");
+    const k=casoDe(r);
+    guiaTomarCaso(r,k);
+    guiaDecir(casoTexto(k)+(k.c==="OTRO"||k.c==="SIN_MOTIVO"?" Si ya transferiste, mandá el comprobante y la revisa de nuevo.":""));
+    if(k.c==="HECHO"||k.c==="TITULAR")return guiaFicha(guiaTarjetaCarga(r),guiaCasoOpciones(k));
     return guiaFichaComprobante(r.solicitud_id,[{t:"Ya sé, gracias",hace:"gracias"}],guiaTarjetaCarga(r));
   }
   if(estado==="hecha"&&(elegida||guiaReciente(r))){
@@ -4679,10 +5323,6 @@ async function guiaCargaNueva(){
   guiaDecir("No veo ninguna carga reciente tuya. Si ya transferiste, completá esto y queda en la fila 👇");
   return guiaFichaCarga(true);
 }
-function guiaContarRechazo(r){
-  guiaDecir("Si ya transferiste, mandá el comprobante para que tu cajero revise la carga.");
-  guiaFichaComprobante(r.solicitud_id,[{t:"Ya sé, gracias",hace:"gracias"}],guiaTarjetaCarga(r));
-}
 async function guiaNoAparecio(){
   const rows=await guiaHistorial("noAparecio");if(!rows)return;
   const lista=guiaCargasReclamables(rows);
@@ -4693,7 +5333,7 @@ async function guiaRechazo(){
   const rows=await guiaHistorial("rechazo");if(!rows)return;
   const malas=(rows||[]).filter(x=>estadoNormalizado(x.tipo)==="CARGA"&&guiaEstado(x)==="rechazada");
   if(malas.length>1)return guiaElegirCarga(malas);
-  if(malas.length)return guiaContarRechazo(malas[0]);
+  if(malas.length)return guiaVerCarga(malas[0],true);
   guiaDecir("No veo cargas rechazadas en los últimos 7 días.");
   guiaOfrecer([]);
 }
@@ -4709,43 +5349,37 @@ function guiaContarRetiro(r){
   const base="Tu retiro de <b>"+guiaPlata(r.monto)+"</b> del <b>"+guiaFecha(r)+"</b>",estado=guiaEstado(r);
   const cierre=_jsonDe(r.cierre),total=Number(r.monto_a_pagar)||Number(r.monto)||0,pagado=Number(r.pagado)||0;
   if(cierre&&typeof cierre==="object")return base+" se cerró: "+esc(cierre.etiqueta||"retiro cerrado")+(cierre.nota?". "+esc(cierre.nota):"")+".";
-  if(estado==="rechazada")return base+" no se pudo pagar."+(String(r.motivo||"").trim()?"<br>Motivo: <b>"+esc(r.motivo)+"</b>":"");
+  if(estado==="rechazada")return base+" no se pudo pagar.<br>"+casoTexto(casoDe(r));
   if(estado==="cancelada")return base+" se canceló.";
   if(estado==="hecha")return base+" quedó <b>pagado</b>.";
   if(pagado>0)return base+": ya te pagamos <b>"+guiaPlata(pagado)+"</b> y faltan <b>"+guiaPlata(Math.max(total-pagado,0))+"</b>.";
   return base+" está en revisión. Apenas lo paguen te aviso por acá.";
 }
 async function guiaRetiroEstado(){
-  const protocolo=await _consultarRetiroProtocolo(false);
-  if(protocolo&&protocolo.mode==="beta"&&protocolo.ultima_solicitud){
-    const u=protocolo.ultima_solicitud,estado=String(u.estado||"").toUpperCase(),validacion=String(u.estado_validacion||"").toUpperCase();
-    const reciente=Date.now()-new Date(u.actualizada_at||u.creada_at||0).getTime()<7*24*60*60*1000;
-    if(reciente&&(String(u.codigo||"").toUpperCase()==="DNI_MISMATCH"||validacion==="RECHAZADO")){
-      state._retiroDniRechazado=String(u.codigo||"").toUpperCase()==="DNI_MISMATCH";
-      guiaDecir("Tu retiro de <b>"+guiaPlata(u.monto)+"</b> no se pudo pagar porque no se confirmó la titularidad de la cuenta. No se descontaron fichas. Corregí el DNI o los datos de cobro; el DNI rechazado no se puede volver a enviar.");
-      guiaOfrecer([{t:"Corregir DNI o cuenta",hace:"corregirRetiro"},{t:"Hablar con mi cajero",hace:"persona",tema:"retiroSinPago",sinEco:true}]);
-      return;
-    }
-    if(reciente&&validacion==="PENDIENTE"){
-      guiaDecir("Tu retiro de <b>"+guiaPlata(u.monto)+"</b> está en verificación de titularidad con el banco. Es por única vez para esta cuenta y puede demorar unos minutos. No hace falta que envíes otro retiro; te avisamos por acá cuando termine.");
-      guiaOfrecer([{t:"Hablar con mi cajero",hace:"persona",tema:"retiroSinPago",sinEco:true}]);
-      return;
-    }
-    if(protocolo.mode==="beta"&&estado==="PAGADA"&&u.id){
-      guiaDecir("Tu último retiro ya figura como pagado. Si todavía no ves la transferencia, te paso con tu cajero para que lo revise.");
-      return guiaOfrecer([{t:"Hablar con mi cajero",hace:"persona",tema:"retiroSinPago",sinEco:true}]);
-    }
-  }else if(protocolo&&protocolo.mode==="error"){
-    guiaDecir("No pude consultar la verificación de tu retiro ahora. Probá de nuevo en unos minutos o escribinos para que tu cajero lo revise.");
-    return guiaOfrecer([{t:"Probar de nuevo",hace:"retiroEstado",sinEco:true},{t:"Hablar con mi cajero",hace:"persona",tema:"retiroSinPago",sinEco:true}]);
-  }
   const rows=await guiaHistorial("retiroEstado");if(!rows)return;
   const r=guiaUltima(rows,"RETIRO");
   if(!r){
     guiaDecir("No veo retiros tuyos en los últimos 7 días.");
     return guiaOfrecer([{t:"Quiero retirar",hace:"fichaRetiro"}]);
   }
-  guiaDecir(guiaContarRetiro(r));
+  // Lo que se confirma de la cuenta de cobro, sólo si es de ESTE retiro y sigue abierto: la marca queda en PENDIENTE
+  // aunque ya se haya rechazado, y el asistente decía "en verificación con el banco" de uno que no había salido
+  // (Juan, 26/12: "ejemplo, mirá este caso").
+  let u=null;
+  try{const p=await _consultarRetiroProtocolo(false);if(p&&p.mode==="beta"&&p.ultima_solicitud&&String(p.ultima_solicitud.id)===String(r.solicitud_id))u=p.ultima_solicitud;}catch(_e){}
+  const estado=guiaEstado(r),codigo=String(u&&u.codigo||"").toUpperCase(),validacion=String(u&&u.estado_validacion||"").toUpperCase();
+  if(estado==="rechazada"&&(codigo==="DNI_MISMATCH"||validacion==="RECHAZADO")){
+    state._retiroDniRechazado=codigo==="DNI_MISMATCH";
+    guiaDecir("Tu retiro de <b>"+guiaPlata(r.monto)+"</b> no se pudo pagar porque no se confirmó la titularidad de la cuenta. No se descontaron fichas. Corregí el DNI o los datos de cobro; el DNI rechazado no se puede volver a enviar.");
+    return guiaOfrecer([{t:"Corregir DNI o cuenta",hace:"corregirRetiro"}]);
+  }
+  if(estado==="rechazada")return guiaExplicar(r,rows);
+  if(estado==="pendiente"&&validacion==="PENDIENTE"&&!(Number(r.pagado)>0))
+    guiaDecir("Tu retiro de <b>"+guiaPlata(r.monto)+"</b> está en revisión. Es la primera vez que cobrás en esta cuenta: tu cajero confirma que esté a tu nombre y te lo paga. Te aviso por acá.");
+  else{
+    const destino=estado==="hecha"?guiaCuentaCorta(r.billetera):"";
+    guiaDecir(guiaContarRetiro(r)+(destino?" Fijate en <b>"+esc(destino)+"</b>. Si no está, te paso con tu cajero.":""));
+  }
   guiaOfrecer([]);
 }
 async function guiaCorregirRetiro(){
@@ -4765,17 +5399,25 @@ async function guiaCorregirRetiro(){
 }
 async function guiaUltimoRetiro(){
   const rows=await guiaHistorial("ultimoRetiro");if(!rows)return;
-  const r=guiaUltima(rows,"RETIRO");
+  // El último que cobró; si después pidió otro que no salió, eso se cuenta aparte (abajo).
+  const nuevo=guiaUltima(rows,"RETIRO"),r=guiaUltimaHecha(rows,"RETIRO")||nuevo;
   if(!r){
     guiaDecir("No veo retiros tuyos en los últimos 7 días.");
     return guiaOfrecer([]);
   }
+  guiaCargar().caso=r;
   const destino=guiaCuentaCorta(r.billetera),titular=String(r.titular||"").trim();
-  guiaDecir("El último fue el <b>"+guiaFecha(r)+"</b>: <b>"+guiaPlata(r.monto)+"</b>"+(destino?", a <b>"+esc(destino)+"</b>":"")+(titular?", a nombre de <b>"+esc(titular)+"</b>":"")+".");
-  guiaDecir(guiaContarRetiro(r));
+  guiaDecir("El último"+(guiaEstado(r)==="hecha"?" que cobraste":"")+" fue el <b>"+guiaFecha(r)+"</b>: <b>"+guiaPlata(r.monto)+"</b>"+(destino?", a <b>"+esc(destino)+"</b>":"")+(titular?", a nombre de <b>"+esc(titular)+"</b>":"")+".");
+  guiaDecir(guiaContarRetiro(nuevo||r));
   guiaOfrecer([{t:"Ese no lo pedí yo",hace:"persona",tema:"retiroAjeno",sinEco:true},{t:"Gracias",hace:"gracias"}],{sinPersona:true});
 }
 
+// "Ya la hice": si el cajero le está preguntando, le llega la respuesta; si no, alcanza con decirle que la busca.
+async function guiaYaLaHice(){
+  try{if($("esperaCarga"))await responderEsperaCarga("YA");}catch(_e){}
+  guiaDecir("Listo. Tu cajero la busca en la cuenta y te aviso por acá apenas esté acreditada.");
+  guiaOfrecer([{t:"¿Cómo va mi carga?",hace:"noAparecio"}],{sinPersona:true,sinVolver:true});
+}
 // ── Comprobante ──────────────────────────────────────────────────────────────
 function guiaFichaComprobante(pedido,extra=[],cartel=""){
   guiaCargar().pedidoComprobante=pedido||"";
@@ -4957,18 +5599,19 @@ async function guiaEnviarCarga(){
     if(!guiaTrasCrear(r,"carga"))return;
     guiaDarVuelta(guiaTicket({sub:"Apenas la veamos te la acreditamos.",estado:"Esperando que la revisen",filas:[
       ["Vas a cargar",_money(Number(monto))],["Transferiste a",b.alias||b.cbu||b.cvu],["A nombre de",b.titular],["Desde la cuenta de",titular],["N° de pedido","#"+r.solicitudId]]}));
-    guiaDecir("Mandá el comprobante para que tu cajero revise la carga.");
+    guiaDecir("Tu cajero ya la está buscando. Te aviso por acá apenas esté acreditada.");
     // Pedido en curso: sólo lo que la carga necesita (ver guiaPedidoEnCurso).
-    guiaOfrecer([{t:"📎 Subir el comprobante",hace:"comprobante"}],{sinPersona:true,sinVolver:true});
+    guiaOfrecer([{t:"✅ Ya la hice",hace:"yaLaHice"}],{sinPersona:true,sinVolver:true});
   }finally{_soltarEnvio("guiaEnviar","Ya transferí · Pedir la carga",true);}
 }
-async function guiaFichaRetiro(){
+async function guiaFichaRetiro(monto){
+  const previoMonto=Number(monto)>1?Math.floor(Number(monto)):0;   // viene escrito cuando corrige un retiro que no salió
   if(!await guiaPuedeOperar("retiro"))return;
   if(await guiaHaySolicitudEnCurso())return guiaSolicitudEnCurso();
   const correccion=!!(state._retiroProtocolo&&state._retiroProtocolo.correccion);
   const resto=await retiroCooldownRestanteMs();
   if(resto>0&&!correccion){
-    guiaDecir("Ya hiciste un retiro en las últimas 24 horas. Podés pedir otro en <b>"+esc(_fmtRestante(resto))+"</b>.");
+    guiaDecir("Se puede cobrar un retiro cada 24 horas. Podés pedir otro en <b>"+esc(_fmtRestante(resto))+"</b>.");
     return guiaOfrecer([]);
   }
   const previos=await leerDatosRetiro();
@@ -4980,7 +5623,7 @@ async function guiaFichaRetiro(){
   guiaDecir("Dale, completá esto 👇");
   guiaFicha(guiaEnCara('<form class="guia-ficha" novalidate onsubmit="event.preventDefault();guiaEnviarRetiro()"><h4>¿Cuánto querés retirar?</h4>'
     +'<label for="guiaMonto">Monto (mínimo '+esc(_money(_minRetiro()))+')</label>'
-    +'<input id="guiaMonto" type="text" inputmode="numeric" autocomplete="off" placeholder="Ej: 10000" oninput="_soloNumero(this)">'
+    +'<input id="guiaMonto" type="text" inputmode="numeric" autocomplete="off" placeholder="Ej: 10000" value="'+(previoMonto||"")+'" oninput="_soloNumero(this)">'
     +'<div id="guiaCuentaVerificada" style="display:'+(bloqueada?'block':'none')+';margin:10px 0;padding:11px;border:1px solid #31506a;border-radius:10px">'
       +'<b>Cuenta de cobro verificada</b><br>'+esc(previos&&previos.destino||'')+' · '+esc(previos&&previos.titular||'')
       +'<br><span>La titularidad ya fue confirmada para esta cuenta.</span><br><button type="button" class="link-btn" onclick="guiaCambiarCuentaRetiro()">Cambiar cuenta de cobro</button></div>'
@@ -5039,7 +5682,7 @@ async function guiaEnviarRetiro(){
       return guiaErrorFicha("No se envió el retiro porque no pudimos confirmar el servidor. Probá de nuevo en unos minutos.");
     if(!guiaTrasCrear(r,"retiro"))return;
     const enValidacion=r.estadoValidacion==="PENDIENTE";
-    guiaDarVuelta(guiaTicket({sub:enValidacion?"Verificamos esta cuenta por única vez y te avisamos por el chat.":"Lo revisan y te lo transferimos.",estado:enValidacion?"Verificando titularidad":"Esperando que lo aprueben",filas:[
+    guiaDarVuelta(guiaTicket({sub:enValidacion?"Es la primera vez en esta cuenta: tu cajero confirma que sea tuya.":"Lo revisan y te lo transferimos.",estado:"Esperando que lo aprueben",filas:[
       ["Vas a retirar",_money(monto)],["Te lo mandamos a",destino],["A nombre de",titular],["N° de pedido","#"+r.solicitudId]]}));
     guiaOfrecer([],{sinPersona:true,sinVolver:true});   // pedido en curso: no se ofrece otra cosa (ver guiaPedidoEnCurso)
   }finally{_soltarEnvio("guiaEnviar","Pedir el retiro",true);}
@@ -5067,8 +5710,9 @@ async function guiaEnviarClave(){
   }finally{_soltarEnvio("guiaEnviar","Cambiar la clave",true);}
 }
 
-const GUIA_HACE={persona:guiaPedirPersona,otraCosa:guiaOtraCosa,noAparecio:guiaNoAparecio,fichaCarga:()=>guiaFichaCarga(),rechazo:guiaRechazo,
-  montoMal:guiaMontoMal,otraCuenta:guiaOtraCuenta,comprobante:()=>guiaFichaComprobante(solicitudIdValido()),fichaRetiro:guiaFichaRetiro,
+const GUIA_HACE={verJuego:guiaVerJuego,casoVer:()=>guiaCaso?guiaExplicar(guiaCaso.r,guiaCaso.rows):guiaIr("inicio"),casoComprobante:guiaCasoComprobante,otroUsuario:guiaOtroUsuario,retiroDeNuevo:guiaRetiroDeNuevo,retiroCorregir:guiaRetiroCorregir,
+  yaLaHice:guiaYaLaHice,persona:guiaPedirPersona,otraCosa:guiaOtraCosa,noAparecio:guiaNoAparecio,fichaCarga:()=>guiaFichaCarga(),rechazo:guiaRechazo,
+  montoMal:guiaMontoMal,otraCuenta:guiaOtraCuenta,comprobante:()=>guiaFichaComprobante(solicitudIdValido()),fichaRetiro:()=>guiaFichaRetiro(),
   retiroEstado:guiaRetiroEstado,corregirRetiro:guiaCorregirRetiro,ultimoRetiro:guiaUltimoRetiro,fichaClave:guiaFichaClave,miUsuario:guiaOlvideUsuario,gracias:guiaGracias,revalidar:guiaRevalidar,
   ingresar:()=>guiaAbrirIngreso("login"),validarCuenta:guiaValidarCuenta,registrarme:()=>guiaAbrirIngreso("registro"),olvideUsuario:guiaOlvideUsuario,
   validar:()=>guiaAvisarPersona("validar"),registro:()=>guiaAvisarPersona("registro")};
@@ -5207,6 +5851,8 @@ function _reanudarPollsVisibles(){
     try{ pollPortalConversation(); }catch(_e){}
   }
   if(tieneSolicitudPendiente()) startEstadoPoll();
+  // Vuelve de la app del banco: puede haber un aviso esperándolo.
+  try{ avisosLeer(true); }catch(_e){}
 }
 document.addEventListener("visibilitychange",()=>{
   if(document.visibilityState==="hidden"){ stopChatPoll(); stopPortalThreadPoll(); stopEstadoPoll(); }

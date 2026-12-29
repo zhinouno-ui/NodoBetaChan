@@ -25,7 +25,13 @@ window.pjDatosIngreso = async function(usuario){
     toast("No se pudieron leer los datos: "+(e.message||e),"red");
     return;
   }
-  if(!d){ toast(u+" no tiene vínculo en esta oficina.","yellow"); return; }
+  if(!d){
+    // Sin validar no hay teléfono ni enlace para pasarle, pero la clave se puede cambiar igual.
+    abrirModal('🔑 Clave de '+escapeHtml(u),
+      '<div style="font-size:13.5px;line-height:1.5"><b>'+escapeHtml(u)+'</b> no está validado en el portal de esta oficina: no hay teléfono ni enlace para mandarle. La clave se puede cambiar igual.</div>',
+      function(){ cerrarModal(); window.cambiarClaveJugador(u); }, 'Cambiar la clave');
+    return;
+  }
 
   const clave = String(d.clave||"").trim();
   const tel   = String(d.telefono||"").trim();
@@ -94,7 +100,7 @@ window.pjDatosIngreso = async function(usuario){
 window.pjRefrescarClave = async function(usuario){
   const u = String(usuario||"").trim(); if(!u) return;
   try{ cerrarModal(); }catch(_e){}
-  await resetClaveRapido(u, window.CLAVE_ESTANDAR);
+  if(!await window._cambiarClaveYAvisar(u, window.CLAVE_ESTANDAR)) return;
   try{ pjDatosIngreso(u); }catch(_e){}
 };
 
@@ -199,6 +205,59 @@ async function _pjCargarLegacy(vista,refrescar){
   await Promise.allSettled(tasks);
   if(actual()) window.abrirPerfilJugador(vista.usuario,vista);
 }
+
+// Cuentas de cobro de este usuario, qué otros usuarios cobraron en ellas o a nombre de sus titulares (en
+// todas las oficinas) y lo que ya decidió un operador (Juan, 17/12: "cada uno debe poder desplegar detalles
+// del usuario buscado y los otros"). Sale de servidor/cobro-cruce.sql; tocar otro usuario abre su perfil.
+async function _pjCargarCobro(usuario){
+  const uLow = String(usuario||'').trim().toLowerCase();
+  const vista=window.__perfilVista, pc=_pjOficina();
+  if(!document.getElementById('pjCobroBox')) return;
+  let d = null;
+  try{
+    const r = await supabaseClient.rpc('nodo_cobro_usuario_v1', { p_secret: window.PANEL_DATA_SECRET, p_usuario: usuario });
+    if(r && !r.error) d = (typeof r.data === 'string') ? JSON.parse(r.data) : r.data;
+    else console.warn('[perfil] cuentas de cobro', r && r.error);
+  }catch(e){ console.warn('[perfil] cuentas de cobro', e && e.message); }
+  const box = document.getElementById('pjCobroBox');
+  if(!box || window.__perfilJugadorAbierto !== uLow || pc!==_pjOficina() || (vista && !_pjVistaVigente(vista))) return;
+  const E = escapeHtml, linea = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+  const dia = function(v){ try{ return new Date(v).toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit',year:'2-digit'}); }catch(_e){ return ''; } };
+  let html = '<h4>🏦 Cuentas de cobro y otros usuarios</h4>';
+  if(!d || d.ok !== true){
+    html += '<div class="small" style="color:#fbbf24">No se pudo consultar. <button class="mini-btn gray" onclick="_pjCargarCobro('+_pjTextoAccion(usuario)+')">Reintentar</button></div>';
+  }else{
+    const cuentas = Array.isArray(d.cuentas) ? d.cuentas : [], otros = Array.isArray(d.otros) ? d.otros : [],
+          decs = Array.isArray(d.decisiones) ? d.decisiones : [];
+    html += cuentas.length ? cuentas.slice(0, 8).map(function(c){
+        return '<div style="padding:4px 0;border-bottom:1px dashed #21262d;cursor:pointer" title="Tocá para copiar" data-valor="'+E(c.cuenta)+'" onclick="event.stopPropagation();portalCopiarCbu(this)">'
+          + '<div class="pj-mono" style="font-size:12px;font-weight:700;'+linea+'">'+E(c.cuenta)+'</div>'
+          + '<div class="small" style="color:#8b949e;'+linea+'">'+(c.titular?E(c.titular)+' · ':'')+(c.billetera?E(c.billetera)+' · ':'')+'×'+E(c.veces)+' · últ. '+E(dia(c.ultima))+'</div></div>';
+      }).join('') : '<div class="small" style="color:#5a6474">Todavía no cobró ningún retiro con cuenta anotada.</div>';
+    if(otros.length){
+      html += '<div class="small" style="margin-top:8px;color:#e9d5ff;font-weight:800">👥 Otros usuarios con su cuenta o su titular</div>'
+        + otros.slice(0, 12).map(function(o){
+            const rojo = o.por === 'CUENTA';
+            return '<div style="padding:3px 0;cursor:pointer;'+linea+'" title="Abrir su perfil" data-u="'+E(o.otro)+'" onclick="event.stopPropagation();abrirPerfilJugador(this.getAttribute(\x27data-u\x27))">'
+              + '<b style="color:'+(rojo?'#fca5a5':'#d8b4fe')+'">'+E(o.otro)+'</b>'
+              + ' <span class="small" style="color:#8b949e">'+(o.oficina?E(o.oficina)+' · ':'')+(rojo?'misma cuenta':'mismo titular')+' · ×'+E(o.veces)+' · últ. '+E(dia(o.ultima))+'</span></div>';
+          }).join('');
+    }
+    if(decs.length){
+      const txt = { PAGADO_CON_MOTIVO:'se pagó igual', PAGADO_SIN_MOTIVO:'se pagó igual SIN MOTIVO', RECHAZADO:'se rechazó',
+                    OTRA_PERSONA:'es otra persona', MISMA_PERSONA:'es la misma persona' };
+      html += '<details style="margin-top:8px" onclick="event.stopPropagation()"><summary class="small" style="cursor:pointer;color:#8b949e">Lo que se decidió ('+decs.length+')</summary>'
+        + decs.slice(0, 15).map(function(k){
+            return '<div class="small" style="padding:2px 0;color:'+(k.alerta?'#fca5a5':'#c9d1d9')+';'+linea+'">'
+              + (k.alerta?'🚨 ':'')+E(dia(k.creado))+' · '+E(txt[k.decision]||k.decision)+(k.otro?' · con '+E(k.otro):'')
+              + (k.motivo?' «'+E(k.motivo)+'»':'')+(k.operador?' · '+E(k.operador):'')+'</div>';
+          }).join('') + '</details>';
+    }
+  }
+  box.innerHTML = html;
+  if(vista) vista.cobroHtml = html;
+}
+window._pjCargarCobro = _pjCargarCobro;
 
 // ── Ficha del usuario desde Supabase (RPC panel_usuario_ficha) ────────────────
 // Trae el teléfono VIGENTE (usuarios_portal_vinculos), los teléfonos ANTERIORES y las
@@ -311,6 +370,7 @@ function _pjDatosDeOperaciones(ops){
   (ops||[]).forEach(function(o){
     const tipo=String(o.tipo||'').toUpperCase(), fecha=o.fecha||'';
     if(tipo!=='CARGA' && tipo!=='RETIRO') return;
+    if(String(o.origen||'').toUpperCase()==='PROMO_BONO') return;   // el bono no es una carga suya
     const tit=String(o.titular||'').trim();
     if(tit && !propio(tit)){
       const k=tit.toLowerCase();
@@ -343,8 +403,12 @@ function _pjMezclarPorClave(local, deOps, clave){
   });
   return Object.values(out);
 }
-function _pjVecesTitular(t){
-  if(!(t.cargas>0 || t.retiros>0)) return '×'+(t.veces||0);
+// Un titular que no está en ninguna operación sale de la base local, que lo anota cuando LLEGA el
+// pedido, se acredite o no. Su "×2" no eran dos cargas: era un pedido rechazado ("no nos llegó tu
+// transferencia") contado de nuevo al reabrir NODO, y se leía como dos cargas previas al bono de
+// primer ingreso (vicky, 21/12). Con todas las operaciones a la vista se dice lo que es.
+function _pjVecesTitular(t, completo){
+  if(!(t.cargas>0 || t.retiros>0)) return completo ? 'sólo en pedidos que no se acreditaron' : '×'+(t.veces||0);
   const p=[];
   if(t.cargas>0) p.push('×'+t.cargas+(t.cargas===1?' carga':' cargas'));
   if(t.retiros>0) p.push('×'+t.retiros+(t.retiros===1?' retiro':' retiros'));
@@ -386,11 +450,14 @@ function _pjActividadHtml(ops,usuario,esLocal){
     if(diaK!==diaPrev){ tl+='<div class="pj-day">'+esc(diaK)+'</div>'; diaPrev=diaK; }
     const hora=isNaN(d)?'—':String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
     const t=String(o.tipo||'').toUpperCase(), eOk=['OK','ACREDITADA','PAGADA','COMPLETADA','APROBADA'].includes(String(o.estado||'').toUpperCase());
-    const destTxt=String(o.cbu||o.destino||'').trim();
+    // El bono se guarda como una CARGA (sale de la billetera PROMOS), pero no es una carga del
+    // jugador: con "CARGA $200" al lado de "CARGA $1.000" se leían dos cargas (vicky, 21/12).
+    const esBono=String(o.origen||'').toUpperCase()==='PROMO_BONO';
+    const destTxt=esBono?'':String(o.cbu||o.destino||'').trim();
     tl+='<div class="pj-tl-row" onclick="pjPerfilDetalle('+_pjTextoAccion(o.id)+','+_pjTextoAccion(usuario)+','+_pjTextoAccion(o.solicitudId)+','+!!esLocal+')">'
       + '<div class="pj-tl-hora"><b>'+hora+'</b><span>'+(isNaN(d)?'':String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0'))+'</span></div>'
-      + '<div style="min-width:0;flex:1"><div style="display:flex;justify-content:space-between;gap:8px"><span style="font-weight:800">'+(t==='CARGA'?'⬆️':t==='RETIRO'?'⬇️':'•')+' '+esc(t||'—')+' '+(eOk?'<span style="color:#22c55e">✅</span>':esc(o.estado||''))+'</span>'
-      + '<b style="color:'+(t==='RETIRO'?'#fb923c':'#22c55e')+'">'+money(Math.abs(Number(o.monto||0)))+'</b></div>'
+      + '<div style="min-width:0;flex:1"><div style="display:flex;justify-content:space-between;gap:8px"><span style="font-weight:800">'+(esBono?'🎁 BONO':(t==='CARGA'?'⬆️':t==='RETIRO'?'⬇️':'•')+' '+esc(t||'—'))+' '+(eOk?'<span style="color:#22c55e">✅</span>':esc(o.estado||''))+'</span>'
+      + '<b style="color:'+(esBono?'#a78bfa':t==='RETIRO'?'#fb923c':'#22c55e')+'">'+money(Math.abs(Number(o.monto||0)))+'</b></div>'
       + (destTxt?'<div class="pj-mono small" style="color:#c9d1d9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">→ '+esc(destTxt)+'</div>':'')
       + '<div class="small" style="color:#8b949e">'+(o.titular?'👤 '+esc(o.titular)+' · ':'')+_pjIpHtml(o.solicitudId)+(o.chuniorId?'Nº '+esc(String(o.chuniorId))+' · ':'')+(o.operador?'op:'+esc(o.operador):'')+'</div></div></div>';
   });
@@ -412,7 +479,6 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
   const estado=_pjEstado(u), beta=estado.mode!=='legacy';
   const legacyCache=window._arbolFullCache[_pjClave(u)];
   const consultaError=estado.error || (!beta && ((legacyCache && legacyCache.__error) || vista.legacyError));
-  const localSinOficina=!(local.pc_codigo || local.pc) && Object.keys(local).length>0;
   // Cada resumen pertenece al usuario y la oficina consultados. Las cachés globales
   // del buscador no tienen ese contrato y no se incorporan a esta ficha.
   const crm = beta ? (estado.resumen || {}) : (window._pjLegacyCrmCache[_pjClave(u)] || {});
@@ -432,7 +498,11 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
   const tels = Object.keys(local.telefonos||{});
   const cbus = _pjMezclarPorClave(local.cbus, deOps.cbus, function(c){ return typeof _jugNormCbu==='function' ? _jugNormCbu(c.raw) : String(c.raw||'').toLowerCase(); });
   const tits = _pjMezclarPorClave(local.titulares, deOps.titulares, function(t){ return String(t.raw||'').toLowerCase().trim(); })
-    .sort(function(a,b){ return (b.veces||0)-(a.veces||0); });
+    // Primero los que operaron de verdad; los que sólo vienen de pedidos, abajo.
+    .sort(function(a,b){
+      const op=function(t){ return (t.cargas||0)+(t.retiros||0); };
+      return ((op(b)>0)-(op(a)>0)) || (op(b)-op(a)) || ((b.veces||0)-(a.veces||0));
+    });
   const bonos = Array.isArray(local.bonos)?local.bonos.slice().reverse():[];
   // La identidad de servidor completa los datos que esta máquina no conoce.
   const _crmWtk = crm;
@@ -440,7 +510,7 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
   const crmTit = String(crm.titular || _crmWtk.titular || '').trim();
   const crmEst = String(crm.estadoVinculo || _crmWtk.estadoVinculo || '').trim().toUpperCase();
   const railIdent =
-      '<div class="pj-card"><h4>👤 Identidad'+(localSinOficina?' · datos locales':'')+'</h4>'
+      '<div class="pj-card"><h4>👤 Identidad'+'</h4>'
     + (tits.length
         ? tits.map(function(t){
             // Bloqueo de titular: la acción que le faltaba a la auditoría de multicuenta.
@@ -453,7 +523,7 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
               ? ' <span title="'+esc(_bl.motivo||'')+(_bl.fecha?(' · '+esc(String(_bl.fecha).slice(0,10))):'')+'" style="background:#7f1d1d;color:#fecaca;border-radius:999px;padding:1px 7px;font-size:10px;font-weight:900">'+(_bl.global?'BLOQUEADO · TODAS':'BLOQUEADO')+'</span>'
               : '';
             return '<div class="pj-field"><span class="k">Titular</span><span class="v">'+esc(t.raw)
-                 + ' <span style="color:#8b949e;font-weight:600">'+esc(_pjVecesTitular(t))+'</span>'+_badge+_btn+'</span></div>';
+                 + ' <span style="color:#8b949e;font-weight:600">'+esc(_pjVecesTitular(t, beta && estado.loaded && !estado.hasMore && !estado.error))+'</span>'+_badge+_btn+'</span></div>';
           }).join('')
         : (crmTit
             ? '<div class="pj-field"><span class="k">Titular</span><span class="v">'+esc(crmTit)+' <span title="Del registro/whaticket" style="color:#8b949e;font-weight:600;font-size:10px">·reg</span></span></div>'
@@ -476,7 +546,7 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
   const cbuTitulo=beta ? (crm.cbu_fuente==='RETIRO_CONFIRMADO'?'Tomado de un retiro confirmado':crm.cbu_fuente==='VINCULO_DECLARADO'?'Destino declarado en el vínculo':'Destino registrado; procedencia sin confirmar') : 'Tomado del último retiro pagado';
   const cbuLeyenda=beta ? (crm.cbu_fuente==='RETIRO_CONFIRMADO'?'de un retiro confirmado':crm.cbu_fuente==='VINCULO_DECLARADO'?'declarado en el vínculo · no acredita un pago':'procedencia sin confirmar') : 'del último retiro';
   const railInstr =
-      '<div class="pj-card"><h4>💳 Instrumentos de retiro'+(localSinOficina?' · datos locales':'')+'</h4>'
+      '<div class="pj-card"><h4>💳 Instrumentos de retiro'+'</h4>'
     + (cbus.length?cbus.slice().sort(function(a,b){ return String(b.ultima||'').localeCompare(String(a.ultima||'')); }).map(function(c){
         const ajeno = c.titular && titsSet.length && titsSet.indexOf(String(c.titular).toLowerCase().trim())===-1;
         return '<div style="padding:4px 0;border-bottom:1px dashed #21262d;cursor:pointer" title="Tocá para copiar" data-valor="'+esc(c.raw)+'" onclick="event.stopPropagation();portalCopiarCbu(this)">'
@@ -495,7 +565,7 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
           : '<div class="small" style="color:#5a6474">Sin destinos registrados aún.</div>'))
     + '</div>';
   const railBonos =
-      '<div class="pj-card"><h4>🎁 Bonos'+(localSinOficina?' · datos locales':'')+'</h4>'
+      '<div class="pj-card"><h4>🎁 Bonos'+'</h4>'
     + (bonos.length?bonos.slice(0,5).map(function(b){ const ap=b.estado==='APLICADO'; return '<div class="pj-field"><span class="k">'+esc(formatFecha(b.fecha||''))+'</span><span class="v" style="color:'+(ap?'#22c55e':'#f5c518')+'">'+(ap?'🎁 aplicado':'⏳ pendiente')+(b.pct?(' '+b.pct+'%'):'')+'</span></div>'; }).join(''):'<div class="small" style="color:#5a6474">Sin bonos registrados.</div>')
     + '</div>';
   let totC=0, totR=0;
@@ -535,7 +605,7 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
     +     '<div style="min-width:0;flex:1"><div style="font-size:17px;font-weight:900">'+esc(u)
     +       ' <span title="Push" style="opacity:'+(fl.push?1:.25)+'">🔔</span><span title="App" style="opacity:'+(fl.app?1:.25)+'">📱</span>'+'</div>'
     +       '<div class="small" style="color:#8b949e">'+(beta && estado.resumen?estado.resumen.totalOps+' registros en el historial':ops.length+' operaciones disponibles')+'</div></div>'
-    +     '<button class="mini-btn yellow" title="Usuario, clave y teléfono para que pueda entrar a la plataforma" onclick="pjDatosIngreso(\''+uEsc+'\')">🔑 Ingreso</button>'
+    +     '<button class="mini-btn yellow" title="Su usuario y su clave: para pasárselos o cambiarla" onclick="pjDatosIngreso(\''+uEsc+'\')">🔑 Clave</button>'
     +     '<button class="mini-btn green" title="Escribirle por el chat del portal, aunque nunca haya escrito" onclick="nodoChatNuevo(\''+uEsc+'\')">💬 Mensaje</button>'
     +     '<button class="mini-btn blue" onclick="crmCopiarPromo(\''+uEsc+'\')">📋 Promo</button>'
     +     '<button class="mini-btn green" onclick="crmPushIndividual(\''+uEsc+'\')">📲 Push</button>'
@@ -543,11 +613,17 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
     +     '<button class="mini-btn blue" title="Igual que el anterior pero lo abre en Retirar." onclick="crmEnlaceAcceso(\''+uEsc+'\',\'RETIRAR\')">🔗 Retirar</button>'
     +     '<button class="mini-btn gray" onclick="cerrarPerfilJugador()" style="font-weight:800">✕</button>'
     +   '</div>'
+    +   '<div class="ver-jugador solo-avisos" data-usuario="'+esc(u)+'"></div>'
     +   '<div class="pj-body">'
-    +     '<div class="pj-rail">'+(localSinOficina?'<div class="small" style="color:#fbbf24;margin-bottom:10px">Datos locales sin oficina identificada. No integran el resumen del servidor.</div>':'')+railIdent
+    // El aviso amarillo "Datos locales sin oficina identificada" arriba de la identidad se fue: salía
+    // en casi todas las fichas (la base local nunca guarda la oficina) y se leía como "esta ficha
+    // está mal". Lo local que no figura en el servidor sigue abajo, en la actividad, con su rótulo.
+    +     '<div class="pj-rail">'+railIdent
     +       '<div class="pj-card" id="pjFichaBox">'
     +         (vista.fichaHtml || '<h4>📱 Teléfonos y validaciones</h4><div class="small" style="color:#8b949e">Cargando ficha…</div>')+'</div>'
-    +       railInstr+railBonos+railResumen
+    +       railInstr
+    +       '<div class="pj-card" id="pjCobroBox">'+(vista.cobroHtml || '<h4>🏦 Cuentas de cobro y otros usuarios</h4><div class="small" style="color:#8b949e">Consultando…</div>')+'</div>'
+    +       railBonos+railResumen
     +       (beta && (estado.identidadLoaded || (estado.identidad && estado.identidad.length) || estado.identidadError)
               ? '<div class="pj-card"><h4>🔎 Observaciones de identidad</h4>'
                 + (estado.identidadLocalesDisponibles===false ? '<div class="small" style="color:#8b949e;margin-bottom:6px">Vista de observaciones locales aún no sincronizada en servidor.</div>' : (estado.identidadLocalesDisponibles===true ? '<div class="small" style="color:#22c55e;margin-bottom:6px">Incluye observaciones locales sincronizadas.</div>' : ''))
@@ -585,6 +661,7 @@ window.abrirPerfilJugador = function(usuario,vistaPrevia){
   window.__perfilJugadorAbierto = uLow;
   if(!vistaPrevia) try{ void _pjCargarFicha(u); }catch(_e){}   // teléfonos (actual + históricos), validaciones y alertas
   if(!vistaPrevia) try{ void _pjCargarFicha(u); }catch(_e){}   // teléfonos (actual + históricos), validaciones y alertas
+  if(!vistaPrevia) try{ void _pjCargarCobro(u); }catch(_e){}
   if(!vistaPrevia) try{ void window.NodoPersistenciaSync?.sync?.({ pc: vista.pc }); }catch(_e){}
   if(!vistaPrevia) void window.pjPerfilConsultar(false,false);
   else window.NodoPerfilConsulta?.rendered(u);
