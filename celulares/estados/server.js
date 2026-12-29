@@ -456,9 +456,9 @@ let tCompletar = null;
 function programarCompletar() { clearTimeout(tCompletar); tCompletar = setTimeout(() => completarPlan('cambios'), 1500); }
 // Fotos en rotación la última vez que se armó: si aparecen nuevas, se mezclan en los turnos que faltan.
 let poolAnterior = null;
-let tocabanAntes = null; // qué carpeta le tocaba a cada día: si cambia, se rearman los turnos que faltan
+let tocabanAntes = null, estabanEn = null; // con una carpeta por día: si cambia a cuál le toca, o un flyer pasa a otra, se rearman los turnos que faltan
 function idsEnPool() { return new Set(Object.values(db.fotos).filter(f => rot.enPool(db, f)).map(f => f.id)); }
-function completarPlan(motivo) {
+function completarPlan(motivo, tambienAhora) {
   clearTimeout(tCompletar);
   tCompletar = null;
   try {
@@ -466,9 +466,11 @@ function completarPlan(motivo) {
     const hayNuevas = !!poolAnterior && [...pool].some(id => !poolAnterior.has(id));
     poolAnterior = pool;
     const tocan = rot.carpetasPorDia(db, rot.fechaStr(new Date()), db.config.horizonteDias || 7);
-    const otroOrden = !!tocabanAntes && Object.entries(tocan).some(([f, c]) => f in tocabanAntes && tocabanAntes[f] !== c);
-    tocabanAntes = tocan;
-    const r = rot.generar(db, { modo: hayNuevas || otroOrden ? 'mezclar' : 'completar', dias: db.config.horizonteDias });
+    const estan = db.config.porDia?.activa ? new Map([...pool].map(id => [id, db.fotos[id].carpeta])) : null;
+    const otroOrden = (!!tocabanAntes && Object.entries(tocan).some(([f, c]) => f in tocabanAntes && tocabanAntes[f] !== c))
+      || (!!estabanEn && !!estan && [...estan].some(([id, c]) => estabanEn.has(id) && estabanEn.get(id) !== c));
+    tocabanAntes = tocan; estabanEn = estan;
+    const r = rot.generar(db, { modo: hayNuevas || otroOrden || tambienAhora ? 'mezclar' : 'completar', dias: db.config.horizonteDias, tambienAhora });
     if (r.cambios) {
       db.ultimaGeneracion = { cuando: Date.now(), modo: r.modo, motivo, avisos: r.avisos, relajadas: r.relajadas, cortos: r.cortos, slots: r.slots };
       guardar();
@@ -1066,7 +1068,7 @@ ruta('POST', '/api/nodo/celulares', async (req, res) => {
 const DE_CADA_DIA = ['Explicación del panel', 'Flyers comunes', 'Premios'];
 ruta('POST', '/api/nodo/por-dia', async (req, res) => {
   if (!EN_NODO) return noEncontrado(res);
-  const b = await leerJson(req), antes = db.config.porDia || { activa: false, desde: '', orden: [] }, hoy = rot.fechaStr(new Date());
+  const b = await leerJson(req), antes = db.config.porDia || { activa: false, desde: '', orden: [] }, hoy = rot.fechaStr(new Date()), tocaba = rot.carpetaDelDia(db, hoy);
   let orden = Array.isArray(b.orden) ? b.orden.map(String) : antes.orden;
   if (b.crear) for (const n of DE_CADA_DIA) { const c = db.carpetas[asegurarCarpeta(n)]; c.rot = true; if (!orden.some(x => x.toLowerCase() === n.toLowerCase())) orden = orden.concat(carpetaExistente(n)); }
   orden = [...new Set(orden)].filter(n => db.carpetas[n] && n !== PARA_REVISAR).slice(0, 12);
@@ -1074,9 +1076,11 @@ ruta('POST', '/api/nodo/por-dia', async (req, res) => {
   const activa = 'activa' in b ? !!b.activa : antes.activa;
   db.config.porDia = { activa, orden, desde: activa && !antes.activa ? hoy : antes.desde || hoy };
   // "Que hoy le toque a ésta": se corre desde cuándo se cuenta, el orden no cambia.
-  if (orden.includes(b.hoy)) db.config.porDia.desde = rot.sumarDias(hoy, -orden.indexOf(b.hoy));
+  const van = rot.ordenPorDia(db);
+  if (van.includes(b.hoy)) db.config.porDia.desde = rot.sumarDias(hoy, -van.indexOf(b.hoy));
   guardar();
-  const r = completarPlan('una carpeta por día');
+  // Si con esto cambia la de hoy, el turno que está en curso también se rearma (menos lo mandado, publicado o puesto a mano).
+  const toca = rot.carpetaDelDia(db, hoy), r = completarPlan('una carpeta por día', !!toca && toca !== tocaba);
   json(res, 200, { ok: true, cambios: r ? r.cambios : 0 });
 });
 ruta('POST', '/api/nodo/sube-estados', async (req, res) => {

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createCelularesService, enlaceSeguro, PARTICION, coincidenConBilleteras } = require('../main/celulares');
+const { createCelularesService, enlaceSeguro, PARTICION, coincidenConBilleteras, appDeBilletera } = require('../main/celulares');
 const telefonos = require('../main/celulares-telefonos');
 
 // Celulares de la oficina: los teléfonos viven en la PC del encargado. NODO abre dos clases de enlace: el de
@@ -273,6 +273,9 @@ test('las billeteras reconocen a sus celulares; las líneas y los nombres que ha
   assert.equal(de('DEMONTE1', 'LUGONES MP/PP', 'PRINCIPAL 1', 'SOPORTE 1 Y 2 QUIROGA', 'moto e13'), 2);
   assert.equal(de('SOPORTE PAREDES', 'PRINCIPAL 4', 'REFERIDOS', 'PROMOS', 'ERROR'), 0);
   assert.equal(coincidenConBilleteras([{ nombre: 'DEMONTE1' }], undefined), 0);
+  // En Chunior a veces el MP va pegado al nombre: es la misma billetera y se abre con Mercado Pago.
+  assert.equal(coincidenConBilleteras([{ nombre: 'DEMONTE1' }], ['DEMONTEMP']), 1);
+  assert.equal(appDeBilletera('DEMONTEMP'), 'mercadopago');
 });
 
 test('sin celulares en la red dice por qué pide el enlace', async () => {

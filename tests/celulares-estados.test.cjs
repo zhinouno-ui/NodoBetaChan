@@ -275,3 +275,83 @@ test('va adentro del instalador y usa sólo lo que trae Node', () => {
     for (const [, que] of fs.readFileSync(a, 'utf8').matchAll(/require\(['"]([^'"]+)['"]\)/g)) assert.ok(que.startsWith('.') || require('node:module').isBuiltin(que), path.basename(a) + ' pide ' + que);
   }
 });
+
+// Juan, 29/12: "una rotación entre carpetas de estados por día: una de explicación del panel, otra de flyers comunes y otra de premios".
+test('una carpeta por día: en orden, sin gastar un día en la vacía ni en la que ese día no va', () => {
+  const rot = require('../celulares/estados/lib/rotacion');
+  const db = { config: { porDia: { activa: true, desde: '2026-12-28', orden: ['A', 'B', 'C'] } }, carpetas: { A: { rot: true }, B: { rot: true }, C: { rot: true } }, fotos: { 1: { carpeta: 'A' }, 3: { carpeta: 'C' } } };
+  const van = (dias = 6) => Object.values(rot.carpetasPorDia(db, '2026-12-28', dias)).join('');
+  assert.equal(van(), 'ACACAC', 'B no tiene flyers');
+  db.fotos[2] = { carpeta: 'B' };
+  assert.equal(van(), 'ABCABC');
+  db.carpetas.B.dias = [1]; // sólo los lunes: el 28/12 le toca a A, el martes 29 iría B
+  assert.equal(van(), 'ACCACC');
+  db.carpetas.B.dias = []; db.fotos[2].pausada = true;
+  assert.equal(van(), 'ACACAC', 'con todos sus flyers en pausa es como vacía');
+  db.config.porDia.activa = false;
+  assert.equal(van(3), '', 'apagado no le toca a ninguna');
+});
+
+test('una carpeta por día: con pocos flyers cada turno arranca con los de ese día; el turno en curso cambia sólo si lo pide el operador', () => {
+  const rot = require('../celulares/estados/lib/rotacion');
+  const turnos = [{ id: 'm', hora: '09:00' }, { id: 't', hora: '14:00' }, { id: 'n', hora: '20:00' }], porTurno = { m: 3, t: 3, n: 3 };
+  const fotos = {};
+  for (let i = 0; i < 24; i++) fotos['f' + i] = { id: 'f' + i, carpeta: i < 4 ? 'Panel' : 'Comunes', subido: i };
+  const db = { config: { lineas: [{ id: 'L1', nombre: 'PRINCIPAL 1' }], turnos, cantidades: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [d, porTurno])), porDia: { activa: true, desde: '2026-12-28', orden: ['Panel', 'Comunes'] } },
+    carpetas: { Panel: { rot: true }, Comunes: { rot: true } }, fotos, plan: {} };
+  const a = (hora) => new Date(`2026-12-28T${hora}:00`).getTime();
+  rot.generar(db, { ahora: a('08:00'), dias: 3 });
+  const dia = (f) => turnos.map((x) => db.plan.L1[f][x.id].fotos.map((id) => fotos[id].carpeta[0]).join(''));
+  assert.deepEqual(dia('2026-12-28'), ['PPC', 'PCC', 'PCC'], 'los 4 del panel, repartidos en los tres turnos');
+  assert.deepEqual(dia('2026-12-29'), ['CCC', 'CCC', 'CCC']);
+  // A las 10, el turno de la mañana está en curso.
+  const manana = db.plan.L1['2026-12-28'].m, eran = manana.fotos.slice();
+  db.config.porDia.desde = '2026-12-27'; // hoy pasa a tocarle a Comunes
+  rot.generar(db, { ahora: a('10:00'), dias: 3, modo: 'mezclar' });
+  assert.deepEqual([db.plan.L1['2026-12-28'].m.fotos, dia('2026-12-28')[1]], [eran, 'CCC'], 'solo, no le cambia los flyers al que está publicando');
+  rot.generar(db, { ahora: a('10:00'), dias: 3, modo: 'mezclar', tambienAhora: true });
+  assert.equal(dia('2026-12-28')[0], 'CCC', 'si lo eligió el operador, sí');
+  db.config.porDia.desde = '2026-12-28';
+  const aMano = db.plan.L1['2026-12-28'].m = { fotos: ['f9', 'f10', 'f11'], manual: true };
+  rot.generar(db, { ahora: a('10:00'), dias: 3, modo: 'mezclar', tambienAhora: true });
+  assert.deepEqual(db.plan.L1['2026-12-28'].m.fotos, aMano.fotos, 'lo que puso a mano queda');
+});
+
+test('programa: una carpeta distinta cada día; lo mandado no se toca, se puede cambiar cuál va hoy y apagarlo', async (t) => {
+  const { pedir, estado } = await programa(t);
+  const [PANEL, COMUNES, PREMIOS] = ['Explicación del panel', 'Flyers comunes', 'Premios'];
+  let n = 0;
+  const subirA = (c) => Promise.all(Array.from({ length: 10 }, () => { const i = n++; return pedir(`/api/subir?carpeta=${encodeURIComponent(c)}&nombre=f${i}.jpg`, null, { method: 'PUT', body: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from('flyer ' + i)]) }); }));
+  await pedir('/api/nodo/celulares', { celulares: CELULARES.slice(0, 2) });
+  assert.equal((await estado()).tocan, undefined, 'de fábrica no cambia nada');
+  assert.equal((await pedir('/api/nodo/por-dia', { activa: true, orden: [], crear: true })).status, 200);
+  await subirA(PANEL); await subirA(COMUNES); await subirA(PREMIOS);
+  let e = await estado();
+  assert.deepEqual(e.config.porDia.orden, [PANEL, COMUNES, PREMIOS]);
+  const dias = Object.keys(e.tocan).sort(), linea = e.config.lineas[0].id, ultimo = e.config.turnos.at(-1).id;
+  assert.equal(dias[0], e.hoy, 'de los días que ya pasaron no se inventa cuál fue');
+  const tocan = (cuantos) => dias.slice(0, cuantos).map((f) => e.tocan[f]);
+  const salen = (f) => [...new Set(Object.values(e.plan[linea][f]).flatMap((s) => s.fotos.map((id) => e.fotos.find((x) => x.id === id).carpeta)))];
+  assert.deepEqual(tocan(4), [PANEL, COMUNES, PREMIOS, PANEL]);
+  assert.deepEqual([salen(dias[1]), salen(dias[2]), salen(dias[3])], [[COMUNES], [PREMIOS], [PANEL]], 'con flyers de sobra salen sólo los de ese día');
+  // Mandado al celular: aunque cambie el orden, ese turno queda como está.
+  const mandado = { linea, fecha: dias[1], turno: ultimo }, suyos = e.plan[linea][dias[1]][ultimo].fotos;
+  await pedir('/api/plan/marcar', { ...mandado, enviado: true });
+  await pedir('/api/nodo/por-dia', { hoy: PREMIOS });
+  e = await estado();
+  assert.deepEqual(tocan(3), [PREMIOS, PANEL, COMUNES]);
+  assert.deepEqual(e.plan[linea][dias[1]][ultimo].fotos, suyos);
+  assert.deepEqual(salen(dias[2]), [COMUNES]);
+  // Un flyer que pasa a otra carpeta sale con la nueva; y cambiarle el nombre a la carpeta no la saca de la vuelta.
+  const uno = e.plan[linea][dias[2]][ultimo].fotos[0];
+  await pedir('/api/fotos/editar', { ids: [uno], carpeta: PANEL });
+  await pedir('/api/carpetas/editar', { nombre: PREMIOS, nuevoNombre: 'Sorteos' });
+  await pedir('/api/nodo/por-dia', {});
+  e = await estado();
+  assert.ok(!Object.values(e.plan[linea][dias[2]]).some((s) => s.fotos.includes(uno)));
+  assert.deepEqual([e.config.porDia.orden, tocan(3)], [[PANEL, COMUNES, 'Sorteos'], ['Sorteos', PANEL, COMUNES]]);
+  await pedir('/api/nodo/por-dia', { activa: false });
+  e = await estado();
+  assert.equal(e.tocan, undefined);
+  assert.deepEqual(e.config.porDia.orden, [PANEL, COMUNES, 'Sorteos'], 'si lo vuelve a prender no hay que armarlo de nuevo');
+});

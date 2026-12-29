@@ -75,25 +75,30 @@ function obligatorias(db, linea, fecha, dow, turno) {
 /*
  * Un día, una carpeta (Juan, 29/12: "una rotación entre carpetas de estados por día: una de explicación del panel, otra de
  * flyers comunes y otra de premios"). config.porDia = { activa, desde, orden: [carpetas] }: el día "desde" le toca a la
- * primera, al otro día a la segunda, y así. Sus flyers salen primero; los de las demás sólo completan. Si ese día no
- * corresponde (por sus días o fechas) o no tiene flyers, le toca a la que sigue. Sin esto activado, nada cambia.
+ * primera, al otro día a la segunda, y así. Sus flyers salen primero; los de las demás sólo completan. Una carpeta sin
+ * flyers no cuenta (no deja a otra dos días seguidos); si por sus días o fechas no corresponde, le toca a la que sigue.
+ * Sin esto activado, nada cambia.
  */
-function carpetaDelDia(db, fecha) {
+function ordenPorDia(db) {
   const r = db.config.porDia;
-  const orden = r && r.activa && Array.isArray(r.orden) ? r.orden.filter(n => db.carpetas[n]) : [];
+  if (!r || !r.activa || !Array.isArray(r.orden)) return [];
+  const conFlyers = new Set(Object.values(db.fotos).filter(f => !f.pausada).map(f => f.carpeta));
+  return r.orden.filter(n => { const c = db.carpetas[n]; return !!c && c.rot && !c.obligatoria && conFlyers.has(n); });
+}
+function carpetaDelDia(db, fecha, orden = ordenPorDia(db)) {
   if (!orden.length) return '';
+  const r = db.config.porDia;
   const dia = Math.round((parseFecha(fecha) - parseFecha(esFecha(r.desde) ? r.desde : fecha)) / (24 * HORA)), dow = diaSemana(fecha);
   for (let k = 0; k < orden.length; k++) {
     const n = orden[(((dia + k) % orden.length) + orden.length) % orden.length], c = db.carpetas[n];
-    if (!c.rot || c.obligatoria || (c.dias?.length && !c.dias.includes(dow)) || (c.fechas?.length && !c.fechas.includes(fecha))) continue;
-    if (Object.values(db.fotos).some(f => f.carpeta === n && !f.pausada)) return n;
+    if (!(c.dias?.length && !c.dias.includes(dow)) && !(c.fechas?.length && !c.fechas.includes(fecha))) return n;
   }
   return '';
 }
 // { fecha: carpeta } de los próximos días ('' = no hay una por día).
 function carpetasPorDia(db, desde, dias) {
-  const out = {};
-  for (let i = 0; i < dias; i++) { const f = sumarDias(desde, i); out[f] = carpetaDelDia(db, f); }
+  const out = {}, orden = ordenPorDia(db);
+  for (let i = 0; i < dias; i++) { const f = sumarDias(desde, i); out[f] = carpetaDelDia(db, f, orden); }
   return out;
 }
 
@@ -157,7 +162,7 @@ function crearContexto(db, ignorar) {
     for (const l of config.lineas) for (const s of tipos) if (elegible(db, f, l.id, s.dow, s.turno)) c++;
     escasez.set(f.id, 1 - c / total);
   }
-  return { db, config, turnos, horaDe, eventos, pool, escasez, res: resumen(db), compartido: !!config.lineasComparten };
+  return { db, config, turnos, horaDe, eventos, pool, escasez, res: resumen(db), compartido: !!config.lineasComparten, orden: ordenPorDia(db) };
 }
 
 function puntuar(ctx, f, s, otras, delDia) {
@@ -184,18 +189,27 @@ function puntuar(ctx, f, s, otras, delDia) {
   if (f.fija) p += 10;
   // La carpeta del día vuelve cada pocos días: a sus flyers les alcanza con no repetirse en el día.
   const ok = !!f.fija || (!mismoDia && gap >= (delDia ? Math.min(L.minimo, 20) : L.minimo) && !(ctx.compartido && enOtraLinea));
-  return { p, ok, gap };
+  return { p, ok, gap, mismoDia };
 }
 
 function elegir(ctx, s, n, excluir, otras) {
   if (n <= 0) return { ids: [], relajadas: 0 };
-  const c = [], toca = carpetaDelDia(ctx.db, s.fecha);
+  const c = [], toca = carpetaDelDia(ctx.db, s.fecha, ctx.orden);
   for (const f of ctx.pool) {
     if (excluir.has(f.id) || !elegible(ctx.db, f, s.linea, s.dow, s.turno, s.fecha)) continue;
     const suya = !!toca && f.carpeta === toca;
-    c.push({ id: f.id, suya: suya || (!!toca && !!f.fija), ...puntuar(ctx, f, s, otras, suya) });
+    c.push({ id: f.id, suya, fija: !!toca && !!f.fija, ...puntuar(ctx, f, s, otras, suya) });
   }
-  c.sort((a, b) => (b.ok - a.ok) || (b.suya - a.suya) || (b.p - a.p));
+  c.sort((a, b) => (b.ok - a.ok) || ((b.suya || b.fija) - (a.suya || a.fija)) || (b.p - a.p));
+  if (toca) {
+    // Si a la carpeta del día no le alcanzan los flyers, se reparten: cada turno arranca con los suyos y sigue con los de las otras.
+    const libres = c.filter(x => x.suya && !x.fija && !x.mismoDia), piden = ctx.turnos.slice(ctx.turnos.findIndex(t => t.id === s.turno)).map(t => cantidad(ctx.config, s.dow, t.id)).filter(Boolean);
+    if (libres.length < piden.reduce((a, x) => a + x, 0)) {
+      const cupo = new Set(libres.filter(x => x.ok).slice(0, Math.ceil(libres.length / piden.length)));
+      const lugar = x => (!x.ok ? 3 : x.fija || cupo.has(x) ? 0 : x.suya ? 2 : 1);
+      c.sort((a, b) => lugar(a) - lugar(b)); // dentro de cada lugar sigue mandando el puntaje
+    }
+  }
   const el = c.slice(0, n);
   return { ids: el.map(x => x.id), relajadas: el.filter(x => !x.ok).length };
 }
@@ -238,7 +252,7 @@ function avisos(db, ctx, st) {
  *   modo 'mezclar':   como regenerar pero respeta los turnos tocados a mano; se usa solo cuando
  *                     entran fotos nuevas a la rotación, para que aparezcan ya y no dentro de una semana.
  * El turno en curso (empezó y no terminó) se llena si está vacío o le falta un obligatorio; si ya tiene
- * fotos no se toca, porque el operador puede estar usándolas.
+ * fotos no se toca, porque el operador puede estar usándolas (salvo tambienAhora: el operador eligió qué va hoy).
  */
 function generar(db, op = {}) {
   const config = db.config;
@@ -270,9 +284,10 @@ function generar(db, op = {}) {
           && oblig.some(id => !(slot.fotos || []).includes(id)));
         if (slotFijo(slot) && !reabrir) continue;
         const antes = slot?.fotos || [];
-        if (enCurso && antes.length && oblig.every(id => antes.includes(id))) continue;
+        const quieto = enCurso && !op.tambienAhora;
+        if (quieto && antes.length && oblig.every(id => antes.includes(id))) continue;
         let conservar = oblig.slice(), meta = Math.max(n, oblig.length), manual = false;
-        if (slot && (modo === 'completar' || enCurso || (modo === 'mezclar' && slot.manual))) {
+        if (slot && (modo === 'completar' || quieto || (modo === 'mezclar' && slot.manual))) {
           manual = !!slot.manual;
           const validas = antes.filter(id => db.fotos[id] && !oblig.includes(id) && (manual || elegible(db, db.fotos[id], linea, dow, t.id, fecha)));
           meta = manual ? Math.max(n, validas.length + oblig.length) : Math.max(n, oblig.length);
@@ -351,5 +366,5 @@ function rehacerSlot(db, { linea, fecha, turno }) {
 module.exports = {
   HORA, fechaStr, parseFecha, sumarDias, diaSemana, minutos, momento, esFecha,
   turnosOrdenados, cantidad, subeEstados, obtenerSlot, escribirSlot, slotFijo, enPool, elegible, obligatorias,
-  resumen, generar, cambiarUna, rehacerSlot, datosSlot, fmtHoras, carpetaDelDia, carpetasPorDia,
+  resumen, generar, cambiarUna, rehacerSlot, datosSlot, fmtHoras, ordenPorDia, carpetaDelDia, carpetasPorDia,
 };

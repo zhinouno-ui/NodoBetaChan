@@ -333,7 +333,7 @@ encargada no se instala ni se cambia nada.
 - Lo que no puede: abrir apps. Ese servidor sólo pasa la pantalla y los toques.
 
 Probado el 26 y el 29/12 en esta PC contra la página **original** de ws-scrcpy (sin nuestros parches) y un servidor que
-contesta como el de la encargada. Falta probarlo en P4 con los celulares de verdad.
+contesta como el de la encargada. El 29/12 Juan lo usó en P4 con los celulares de verdad y anda.
 
 ### Los Estados en esa misma ventana (29/12)
 
@@ -377,8 +377,31 @@ los celulares **con sus flyers del turno**, y un solo botón principal por celul
 - Límite: los flyers son **de cada PC**. Si una oficina usa NODO en dos PCs, cada una tiene los suyos.
 
 Probado el 29/12: el recorrido entero con el servidor **original** de ws-scrcpy (compilado como el de la encargada) y un
-Chrome de verdad haciendo de celular. **Sin probar**: un celular real, qué navegador tiene cada uno, y cómo toma WhatsApp
-varias fotos juntas en "Mi estado".
+Chrome de verdad haciendo de celular. Juan lo usó ese día en P4. **Sin confirmar**: qué navegador tiene cada celular y cómo
+toma WhatsApp varias fotos juntas en "Mi estado".
+
+### Una carpeta distinta cada día (29/12)
+
+Pedido de Juan: "una rotación entre carpetas de estados por día: una de explicación del panel, otra de flyers comunes y otra
+de premios". Se prende en **Galería → Una carpeta distinta cada día**. Un botón crea las tres carpetas; se les suben los
+flyers y listo. Cada día le toca a una, en el orden de la lista, y se ve en Celulares ("hoy toca …") y en Semana.
+
+- Los flyers de la carpeta del día van primero. Si no alcanzan para todos los turnos, se reparten para que cada turno
+  arranque con uno y se completa con los de las otras. Con 3 turnos de 3 flyers, 9 por carpeta alcanzan para el día entero.
+- Una carpeta sin flyers no cuenta. Si una sólo va ciertos días o fechas, ese día le toca a la que sigue.
+- *Que le toque hoy* cambia también el turno que está en curso. Nunca toca lo ya mandado, publicado o puesto a mano.
+- Las carpetas obligatorias (eventos) siguen saliendo siempre, aparte de esto.
+- Apagado, sale todo mezclado como antes. El orden queda guardado.
+- Está en `lib/rotacion.js` (`ordenPorDia`, `carpetaDelDia`) y `POST /api/nodo/por-dia`. En NODO Celulares, el de la PC del
+  encargado, no aparece y no cambia nada.
+
+### Qué billetera hay en cada celular (29/12)
+
+Arriba de la ventana están las billeteras de la oficina como figuran en Chunior: nombre, titular, en qué celular está y cuál
+**recibe ahora** (la que ve el jugador). Tocar una abre la pantalla de su celular y dice qué app abrir y a nombre de quién.
+NODO la reconoce por el nombre; si no puede, pide elegir el celular una vez (*Falta 1: elegir su celular*) y lo recuerda en
+`celulares-elegidos.json`, el mismo archivo que usa el cartel Aprobar. Las cuentas internas de Chunior (error, referidos,
+promos) no aparecen.
 
 ## Para qué se abre cada celular desde NODO (21/12)
 

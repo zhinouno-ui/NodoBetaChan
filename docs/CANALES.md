@@ -21,7 +21,7 @@ El servidor corta a los 3 segundos toda consulta del Portal, de NODO y del admin
 
 | Qué | Cortes en 24 h | Por qué |
 |---|---:|---|
-| `panel_prevalidar_usuario` (NODO, revisar un teléfono antes de crear usuario) | 86 | Para encontrar el teléfono arma los últimos 8 dígitos fila por fila sobre los **259.000 vínculos**, sin índice. |
+| `panel_prevalidar_usuario` (NODO, al crear un usuario; la pestaña Prevalidar, que lo pedía aparte, se sacó el 29/12) | 86 | Para encontrar el teléfono arma los últimos 8 dígitos fila por fila sobre los **259.000 vínculos**, sin índice. |
 | `admin_od_pendientes_v1` (admin, pendientes) | 71 | Filtra con `upper(estado)` y eso obliga a recorrer las **457.000 solicitudes**. |
 | `admin_od_dashboard_v3` (admin, "No se pudo cargar el dashboard") | 38 | "Jugadores nuevos" busca la historia completa de cada jugador del período. Además compite con el bucle de 12 s del admin (punto 3). |
 | `panel_reconexion_cola` (NODO, CRM) | 12 | — |

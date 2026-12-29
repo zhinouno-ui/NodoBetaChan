@@ -289,9 +289,19 @@ Es otra ventana (`main/nexo-ventana.js` + `nexo-ventana-pagina.js`). No se abre 
 
 **Las cargas y los retiros, en un archivo por mes** (`main/nexo-archivo.js`). `nexo-datos/<oficina>/2026-12.csv`: un renglón por movimiento, se abre con Excel. Cada movimiento se baja una sola vez; después se pide sólo lo nuevo y un mes terminado no se vuelve a pedir. Los números (jugadores, turnos, medias, meses) se hacen en la PC con ese archivo. El servidor guarda sólo lo que comparten los turnos: contactos, notas, confirmaciones, tandas. El día va de 6 a 6.
 
+**Duplicados: unir de verdad (29/12).** "Es la misma persona" antes sólo cerraba el caso. Ahora se elige con qué usuario se queda y la pantalla dice, antes de tocar el botón, qué va a pasar: las cargas se suman en NEXO, a los viejos no se les escribe más, las 24 h entre retiros se cuentan entre todos y el cartel Aprobar avisa que es la misma persona. Por cada viejo se elige si sigue entrando al Portal. Las fichas no se mueven y al jugador no le llega nada. Se deshace en *Unidos*. *Falta unirlos* son los que alguien ya marcó como la misma persona y nadie eligió con cuál se queda. *Unir a mano* es para los que NEXO no detecta solo. Servidor: `nexo_unidos`, `nexo_unir_v1`, `nexo_separar_v1` (`servidor/nexo-textos-y-unir.sql`).
+
+**Notificar (29/12).** Los textos los escribe el operador y quedan guardados para la oficina (`{usuario}` se reemplaza solo). Se eligen a quiénes y qué textos; si se marcan varios, a cada uno le toca uno distinto del último que recibió. Antes de salir se ve a quién le va cada uno. Una por día por jugador. Después muestra a cuántos les llegó y cuántos cargaron en las 48 horas siguientes con cada texto. Llega sólo a los que tienen prendidas las notificaciones; a los demás se les escribe por WhatsApp desde Jugadores. Los mismos textos aparecen en "Avisarle", adentro de NODO.
+
+**Confirmar: dónde buscarlo (29/12).** Dice en qué billetera está el movimiento, a nombre de quién y con qué alias (los de Chunior), y abre el celular donde está. Si no lo sabe, lo pregunta una vez.
+
 **Equipo.** Qué hizo cada turno, qué se salteó y por qué, y lo que hay que mirar. Todo número se puede tocar y muestra de dónde sale. "Ya lo vi" saca el renglón y queda anotado quién lo vio; vuelve sólo si después pasa algo nuevo en ese caso.
 
 **Verlo con un caso de cada uno.** En una oficina recién prendida casi todo está vacío. Para revisar un cambio, armarlo contra una base local con datos inventados (PGlite, que corre los mismos archivos de `servidor/`) y la misma ventana. Nunca con datos de una oficina real.
+
+## Crear un usuario: un solo control (29/12)
+
+Se controlaba tres veces lo mismo: la pestaña *Prevalidar*, el cartel antes de crear y la creación. Quedó sólo el de la creación (`renderer/core/alta-usuarios.js` y `cotejo-alta.js`), que al escribir el teléfono dice si ya cobró el bono de primer ingreso o si comparte la cuenta de cobro con otro usuario. Si no pudo revisar, lo dice. En la lista de Jugadores, "Qué comparte con otros" muestra lo mismo de un usuario que ya existe.
 
 ## Antes de tocar una pantalla de operaciones
 
